@@ -1,0 +1,10 @@
+build/
+cmake-build-*/ 
+
+.vscode/
+.idea/
+*.suo
+*.user
+
+qgraf_output.dat
+qgraf_workspace/

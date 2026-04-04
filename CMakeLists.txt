@@ -7,7 +7,7 @@ endif()
 project(DiagramGenerator CXX)
 
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED)
+set(CMAKE_CXX_STANDARD_REQUIRED ON) # Добавил ON для правильного синтаксиса
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -16,6 +16,3 @@ add_subdirectory(src)
 enable_testing()
 
 add_subdirectory(tests)
-
-# Копируем папку config в директорию сборки, чтобы скомпилированная программа могла найти JSON
-file(COPY ${CMAKE_SOURCE_DIR}/config DESTINATION ${CMAKE_BINARY_DIR})

@@ -198,13 +198,31 @@ public:
     [[nodiscard]] const Sentence& get_expression() const;
 };
 
+
+//Входящие и выходящие линии, Type из исходного файла
+class ProcessType {
+private:
+    Sentence lines;
+
+public:
+    explicit ProcessType(Sentence processLines);
+
+    [[nodiscard]] const Sentence& get_all_lines() const;
+
+    // Метод для получения входящих линий (импульс < 0)
+    [[nodiscard]] Sentence get_incoming_lines() const;
+
+    // Метод для получения выходящих линий (импульс > 0)
+    [[nodiscard]] Sentence get_outgoing_lines() const;
+};
+
 /*
  * Класс Теории
  * В этом классе лежит весь распарсенный текстовый файл.
  */
 class Theory {
 private:
-    std::string theoryType;
+    ProcessType theoryType;
     std::optional<std::string> filterS; // optional, так как фильтра может не быть в файле
     std::optional<std::string> filterH;
     std::vector<std::string> configOptions; // Опций может быть несколько, поэтому массив (vector)
@@ -220,7 +238,7 @@ public:
     Theory();
 
     // Сеттеры — методы для записи данных внутрь класса при парсинге.
-    void set_type(std::string type);
+    void set_type(ProcessType type);
     void set_filter_s(std::string filter);
     void set_filter_h(std::string filter);
     void add_option(std::string option);
@@ -231,7 +249,7 @@ public:
     void add_vertex(Vertex vert);
 
     // Геттеры — для того, чтобы потом передать эти данные в модуль Qgraf.
-    [[nodiscard]] const std::string& get_type() const;
+    [[nodiscard]] const ProcessType& get_type() const;
     [[nodiscard]] int get_loops() const;
     [[nodiscard]] int get_order() const;
     [[nodiscard]] const std::vector<Propagator>& get_propagators() const;

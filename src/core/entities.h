@@ -13,6 +13,7 @@ enum class TermCategory {
     Source,         // Ток
     Generator,      // Генератор
     Constant,       // Константа
+    Fraction,       // Численный коэффициент (дробь или целое число)
     Operator,       // Оператор
     Momentum,       // Импульс
     DeltaFunction   // Дельта-функция
@@ -108,6 +109,23 @@ public:
     [[nodiscard]] std::optional<int> get_numeration() const;
     [[nodiscard]] std::optional<int> get_power() const;
     [[nodiscard]] std::optional<int> get_momentum() const;
+
+    [[nodiscard]] std::string to_string() const override;
+};
+
+// Численные дроби и коэффициенты (например: 2, 1/16, -1/4)
+class FractionTerm : public FocgmTerm {
+private:
+    int numerator;   // Числитель (хранит и знак выражения, например -1)
+    int denominator; // Знаменатель (например 16. Если число целое, то 1)
+
+public:
+    // Конструктор. В letter базового класса можно передавать пустую строку "", 
+    // так как буквы у числа нет.
+    FractionTerm(int num, int den = 1);
+
+    [[nodiscard]] int get_numerator() const;
+    [[nodiscard]] int get_denominator() const;
 
     [[nodiscard]] std::string to_string() const override;
 };

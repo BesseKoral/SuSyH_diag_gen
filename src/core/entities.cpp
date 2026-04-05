@@ -1,5 +1,11 @@
 #include "core/entities.h"
 #include <utility>
+#include <string>
+#include <vector>
+#include <set>
+#include <optional>
+#include <memory>
+#include <stdexcept>
 
 namespace dg::core {
 
@@ -59,8 +65,7 @@ int FieldTerm::get_momentum() const {
 
 // Пока что заглушка
 std::string FieldTerm::to_string() const {
-    std::string result = "Заглушка";// TODO: Заглушка для будущего преобразования в формат Qgraf
-    return result;
+    return "Заглушка"; // TODO: Заглушка для будущего преобразования в формат Qgraf
 }
 
 // ==========================================
@@ -117,7 +122,12 @@ std::string ConstantTerm::to_string() const {
 FractionTerm::FractionTerm(int num, int den)
     : FocgmTerm("", TermCategory::Fraction), // У числа нет буквы, передаем пустую строку
       numerator(num),
-      denominator(den) {}
+      denominator(den) {
+    // Защита от деления на ноль на этапе создания узла дерева
+    if (den == 0) {
+        throw std::invalid_argument("Знаменатель не может быть нулем!");
+    }
+}
 
 int FractionTerm::get_numerator() const {
     return numerator;
@@ -259,9 +269,9 @@ const Sentence& ProcessType::get_all_lines() const {
 Sentence ProcessType::get_incoming_lines() const {
     Sentence incoming;
     for (const auto& term : lines) {
-        // Убеждаемся, что элемент действительно является полем
-        if (term->get_category() == TermCategory::Field) {
-            // Безопасное приведение типов (static_pointer_cast быстрее dynamic_pointer_cast)
+        // Проверка на nullptr (term) перед вызовом методов
+        if (term && term->get_category() == TermCategory::Field) {
+            // Безопасное приведение типов
             auto fieldTerm = std::static_pointer_cast<FieldTerm>(term);
             if (fieldTerm->get_momentum() < 0) {
                 incoming.push_back(term);
@@ -274,7 +284,8 @@ Sentence ProcessType::get_incoming_lines() const {
 Sentence ProcessType::get_outgoing_lines() const {
     Sentence outgoing;
     for (const auto& term : lines) {
-        if (term->get_category() == TermCategory::Field) {
+        // Проверка на nullptr (term) перед вызовом методов
+        if (term && term->get_category() == TermCategory::Field) {
             auto fieldTerm = std::static_pointer_cast<FieldTerm>(term);
             if (fieldTerm->get_momentum() > 0) {
                 outgoing.push_back(term);

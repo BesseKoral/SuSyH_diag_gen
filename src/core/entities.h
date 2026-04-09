@@ -5,6 +5,7 @@
 #include <memory>   
 #include <optional>
 #include <set>
+#include <stdexcept>
 
 namespace dg::core {
 
@@ -13,58 +14,81 @@ enum class TermCategory {
     Source,         // Ток
     Generator,      // Генератор
     Constant,       // Константа
-    Fraction,       // Численный коэффициент (дробь или целое число)
+    Fraction,       // Численный коэффициент
     Operator,       // Оператор
     Momentum,       // Импульс
     DeltaFunction   // Дельта-функция
 };
 
 /*
- * Это "родительский" класс для всех остальных. Никто не может создать просто "FocgmTerm", 
- * можно создать только его наследников (FieldTerm, OperatorTerm и т.д.).
+ * =======================================================================
+ * БАЗОВЫЙ УЗЕЛ ДЕРЕВА (AST)
+ * =======================================================================
+ * Все сущности в уравнениях (и терминальные листья, и операции) 
+ * теперь наследуются от MathNode.
  */
-class FocgmTerm {
+class MathNode {
+public:
+    virtual ~MathNode() = default;
+
+    // --- ФИЗИЧЕСКИЕ СВОЙСТВА (Для пункта №2 и №4) ---
+    // Возвращает true, если объект антикоммутирует (Фермионы, Духи, некоторые D-операторы).
+    [[nodiscard]] virtual bool is_grassmann_odd() const = 0;
+
+    // --- ОТСЛЕЖИВАНИЕ ВЕРШИН (Для пункта №5 и №6) ---
+    // Привязка узла к конкретной вершине QGRAF (важно для импульсов и констант).
+    virtual void set_vertex_id(int id) = 0;
+    [[nodiscard]] virtual int get_vertex_id() const = 0;
+
+    // --- ГЕНЕРАЦИЯ ДИАГРАММ ---
+    // Увеличивает все индексы (тензорные, нумерацию) на offset (Пункт №5).
+    virtual void reindex(int offset) = 0;
+
+    // Глубокое копирование узла. Жизненно необходимо, так как из одного
+    // шаблона вершины мы будем плодить множество перестановок!
+    [[nodiscard]] virtual std::shared_ptr<MathNode> clone() const = 0;
+
+    [[nodiscard]] virtual std::string to_string() const = 0;
+};
+
+// Alias для математического выражения (заменил плоский Sentence).
+// Теперь это корень дерева (обычно SumNode или ProductNode).
+using Expression = std::shared_ptr<MathNode>;
+
+/*
+ * =======================================================================
+ * ТЕРМИНАЛЬНЫЕ УЗЛЫ (Листья дерева - конкретные физические сущности)
+ * =======================================================================
+ */
+class FocgmTerm : public MathNode {
 protected:
     std::string letterValue;      
     TermCategory categoryType; 
+    int vertexId = 0; // Идентификатор вершины QGRAF, к которой привязан терм
 
 public:
     FocgmTerm(std::string letter, TermCategory category);
     
-    // Если мы удаляем наследника (например, Поле) через указатель на этот базовый класс, 
-    // "virtual" гарантирует, что память очистится правильно и без утечек.
-    virtual ~FocgmTerm() = default;
-
-    // [[nodiscard]] 
-    // Он говорит: "Если кто-то вызовет этот метод, он ОБЯЗАН сохранить или использовать результат".
-    // Если написать просто `term.get_letter();` и не присвоить это переменной — программа не скомпилируется.
     [[nodiscard]] const std::string& get_letter() const;
     [[nodiscard]] TermCategory get_category() const;
 
-    // virtual ... = 0; означает "чисто виртуальная функция".
-    // Это обязывает каждого наследника НАПИСАТЬ СВОЮ собственную реализацию to_string().
-    [[nodiscard]] virtual std::string to_string() const = 0;
+    void set_vertex_id(int id) override;
+    [[nodiscard]] int get_vertex_id() const override;
 };
-
-// Alias для того, что бы не писать каждый раз длинную строку. 
-using Sentence = std::vector<std::shared_ptr<FocgmTerm>>;
 
 // Поля и токи
 class FieldTerm : public FocgmTerm {
 private:
-    int numerationValue;           // Цифра после буквы (например, 1 в F1)
-    std::set<char> conjugations;// Сопряжения (например, "#" или "|#")
-    int pointIndex;                // Точка _ (физическая точка графа!)
+    int numerationValue;           
+    std::set<char> conjugations;
+    int pointIndex;                
     int lorenzIndex;               
     int momentumValue;             
+    bool isGrassmann; // Явный флаг антикоммутативности
 
 public:
-    FieldTerm(std::string letter, 
-              TermCategory category, 
-              int num, 
-              std::set<char> conj,
-              int point, int lorenz, 
-              int momentum);
+    FieldTerm(std::string letter, TermCategory category, int num, 
+              std::set<char> conj, int point, int lorenz, int momentum, bool is_grassmann = false);
 
     [[nodiscard]] int get_numeration() const;
     [[nodiscard]] const std::set<char>& get_conjugations() const;
@@ -72,15 +96,15 @@ public:
     [[nodiscard]] int get_lorenz_index() const;
     [[nodiscard]] int get_momentum() const;
 
-    // override — означает "я переписываю виртуальный метод родителя под себя".
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
-
-//Генераторы
+// Генераторы
 class GeneratorTerm : public FocgmTerm {
 private:
-    // Тензорных индексов может быть несколько, поэтому используем массивы (vector).
     std::vector<int> lowerIndices; 
     std::vector<int> upperIndices;
 
@@ -90,14 +114,15 @@ public:
     [[nodiscard]] const std::vector<int>& get_lower_indices() const;
     [[nodiscard]] const std::vector<int>& get_upper_indices() const;
 
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
 // Константы
 class ConstantTerm : public FocgmTerm {
 private:
-    // std::optional - контейнер, в которой может лежать число,а может быть пусто (std::nullopt). 
-    // Например, у "i" нет степени, значит powerValue будет пустым
     std::optional<int> numerationValue; 
     std::optional<int> powerValue;      
     std::optional<int> momentumValue;   
@@ -110,23 +135,27 @@ public:
     [[nodiscard]] std::optional<int> get_power() const;
     [[nodiscard]] std::optional<int> get_momentum() const;
 
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
-// Численные дроби и коэффициенты (например: 2, 1/16, -1/4)
+// Численные дроби и коэффициенты
 class FractionTerm : public FocgmTerm {
 private:
-    int numerator;   // Числитель (хранит и знак выражения, например -1)
-    int denominator; // Знаменатель (например 16. Если число целое, то 1)
+    int numerator;   
+    int denominator; 
 
 public:
-    // Конструктор. В letter базового класса можно передавать пустую строку "", 
-    // так как буквы у числа нет.
     FractionTerm(int num, int den = 1);
 
     [[nodiscard]] int get_numerator() const;
     [[nodiscard]] int get_denominator() const;
 
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
@@ -137,21 +166,24 @@ private:
     int pointIndex;
     std::optional<int> spinorLower;
     std::optional<int> spinorUpper;
-    
-    // Храним один указатель на базовый класс, это аргумент
-    std::shared_ptr<FocgmTerm> argument; 
+    std::shared_ptr<MathNode> argument; // Теперь может хранить целое поддерево!
+    bool isGrassmann;
 
 public:
     OperatorTerm(std::string letter, TermCategory category, 
                  std::set<char> conj, int point, 
                  std::optional<int> spinLow, std::optional<int> spinUp, 
-                 std::shared_ptr<FocgmTerm> arg);
+                 std::shared_ptr<MathNode> arg, bool is_grassmann = false);
 
     [[nodiscard]] const std::set<char>& get_conjugations() const;
     [[nodiscard]] int get_point() const;
     [[nodiscard]] std::optional<int> get_spinor_lower() const;
     [[nodiscard]] std::optional<int> get_spinor_upper() const;
-    [[nodiscard]] std::shared_ptr<FocgmTerm> get_argument() const;
+    [[nodiscard]] std::shared_ptr<MathNode> get_argument() const;
+
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
@@ -167,6 +199,9 @@ public:
     [[nodiscard]] int get_momentum() const;
     [[nodiscard]] int get_power() const;
 
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
@@ -174,7 +209,6 @@ public:
 class DeltaFunctionTerm : public FocgmTerm {
 private:
     int momentumValue;
-    // Дельта функция связывает две точки пространства, поэтому тут две переменные.
     int point1;
     int point2;
 
@@ -185,77 +219,117 @@ public:
     [[nodiscard]] int get_point1() const;
     [[nodiscard]] int get_point2() const;
 
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
     [[nodiscard]] std::string to_string() const override;
 };
 
-// Класс целого пропагатора
-class Propagator {
+/*
+ * =======================================================================
+ * КОМПОЗИТНЫЕ УЗЛЫ (Математические операции)
+ * =======================================================================
+ */
+
+// Узел умножения (заменяет Sentence для цепочек множителей)
+class ProductNode : public MathNode {
 private:
-    // Пропагатор во входном файле задается двумя строками.
-    // Первая строка — произведение полей, вторая — сама формула.
-    // Мы храним их как два "Предложения".
-    Sentence fieldsProduct;
-    Sentence mathExpression;
+    std::vector<std::shared_ptr<MathNode>> operands;
+    int overallSign = 1; // Учет знака от перестановки грассмановых переменных
 
 public:
-    Propagator(Sentence fields, Sentence expression);
+    ProductNode() = default;
+    explicit ProductNode(std::vector<std::shared_ptr<MathNode>> ops);
 
-    [[nodiscard]] const Sentence& get_fields_product() const;
-    [[nodiscard]] const Sentence& get_expression() const;
+    void add_operand(std::shared_ptr<MathNode> op);
+    void flip_sign();
+    [[nodiscard]] int get_sign() const;
+    [[nodiscard]] const std::vector<std::shared_ptr<MathNode>>& get_operands() const;
+
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void set_vertex_id(int id) override;
+    [[nodiscard]] int get_vertex_id() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
+    [[nodiscard]] std::string to_string() const override;
+};
+
+// Узел сложения (для суммирования слагаемых, например, при перестановках)
+class SumNode : public MathNode {
+private:
+    std::vector<std::shared_ptr<MathNode>> operands;
+
+public:
+    SumNode() = default;
+    explicit SumNode(std::vector<std::shared_ptr<MathNode>> ops);
+
+    void add_operand(std::shared_ptr<MathNode> op);
+    [[nodiscard]] const std::vector<std::shared_ptr<MathNode>>& get_operands() const;
+
+    [[nodiscard]] bool is_grassmann_odd() const override;
+    void set_vertex_id(int id) override;
+    [[nodiscard]] int get_vertex_id() const override;
+    void reindex(int offset) override;
+    [[nodiscard]] std::shared_ptr<MathNode> clone() const override;
+    [[nodiscard]] std::string to_string() const override;
+};
+
+/*
+ * =======================================================================
+ * КОНТЕЙНЕРЫ ТЕОРИИ
+ * =======================================================================
+ */
+
+class Propagator {
+private:
+    Expression fieldsProduct;
+    Expression mathExpression;
+
+public:
+    Propagator(Expression fields, Expression expression);
+
+    [[nodiscard]] const Expression& get_fields_product() const;
+    [[nodiscard]] const Expression& get_expression() const;
 };
 
 class Vertex {
 private:
-    Sentence vertexExpression; // У вершины только одна строка (формула)
+    Expression vertexExpression; 
 
 public:
-    // explicit запрещает компилятору превращать обычный Sentence в Vertex.
-    // Вершину можно создать только явно написав: Vertex(mySentence);
-    explicit Vertex(Sentence expression);
-
-    [[nodiscard]] const Sentence& get_expression() const;
+    explicit Vertex(Expression expression);
+    [[nodiscard]] const Expression& get_expression() const;
 };
 
-
-//Входящие и выходящие линии, Type из исходного файла
 class ProcessType {
 private:
-    Sentence lines;
+    Expression lines; // Обычно это ProductNode входящих и выходящих линий
 
 public:
-    explicit ProcessType(Sentence processLines);
-
-    [[nodiscard]] const Sentence& get_all_lines() const;
-
-    // Метод для получения входящих линий (импульс < 0)
-    [[nodiscard]] Sentence get_incoming_lines() const;
-
-    // Метод для получения выходящих линий (импульс > 0)
-    [[nodiscard]] Sentence get_outgoing_lines() const;
+    explicit ProcessType(Expression processLines);
+    [[nodiscard]] const Expression& get_all_lines() const;
+    
+    // Внимание: логика этих методов изменится, так как теперь 
+    // нужно обходить дерево (ProductNode), а не плоский вектор.
+    [[nodiscard]] std::vector<std::shared_ptr<FieldTerm>> get_incoming_lines() const;
+    [[nodiscard]] std::vector<std::shared_ptr<FieldTerm>> get_outgoing_lines() const;
 };
 
-/*
- * Класс Теории
- * В этом классе лежит весь распарсенный текстовый файл.
- */
 class Theory {
 private:
     ProcessType theoryType;
-    std::optional<std::string> filterS; // optional, так как фильтра может не быть в файле
+    std::optional<std::string> filterS;
     std::optional<std::string> filterH;
-    std::vector<std::string> configOptions; // Опций может быть несколько, поэтому массив (vector)
-    int loopsCount;
-    int orderValue;
+    std::vector<std::string> configOptions;
+    int loopsCount = 0;
+    int orderValue = 0;
     
-    // Главные данные — списки всех пропагаторов и всех вершин
     std::vector<Propagator> theoryPropagators;
     std::vector<Vertex> theoryVertexes;
 
 public:
-    // Стандартный пустой конструктор.
-    Theory();
+    Theory() : theoryType(ProcessType(std::make_shared<ProductNode>())) {}
 
-    // Сеттеры — методы для записи данных внутрь класса при парсинге.
     void set_type(ProcessType type);
     void set_filter_s(std::string filter);
     void set_filter_h(std::string filter);
@@ -266,7 +340,6 @@ public:
     void add_propagator(Propagator prop);
     void add_vertex(Vertex vert);
 
-    // Геттеры — для того, чтобы потом передать эти данные в модуль Qgraf.
     [[nodiscard]] const ProcessType& get_type() const;
     [[nodiscard]] int get_loops() const;
     [[nodiscard]] int get_order() const;

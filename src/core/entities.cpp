@@ -1,363 +1,396 @@
-#include "core/entities.h"
-#include <utility>
-#include <string>
-#include <vector>
-#include <set>
-#include <optional>
-#include <memory>
+#include "entities.h"
+#include <numeric>   // Для std::gcd
 #include <stdexcept>
+#include <tuple>     // Для удобного сравнения полей
 
 namespace dg::core {
 
-// Конструктор
-// Передаем letter по значению и используем std::move для избежания лишнего копирования строки.
-FocgmTerm::FocgmTerm(std::string letter, TermCategory category)
-    : letterValue(std::move(letter)), 
-      categoryType(category) {}
-
-// Геттер для буквы
-const std::string& FocgmTerm::get_letter() const {
-    return letterValue;
+// ============================================================================
+// COMPONENT
+// ============================================================================
+void Component::set_qgraf_id(int id) noexcept {
+    qgraf_id_ = id;
 }
 
-// Геттер для категории
-TermCategory FocgmTerm::get_category() const {
-    return categoryType;
+std::optional<int> Component::get_qgraf_id() const noexcept {
+    return qgraf_id_;
 }
 
-// Конструктор FieldTerm
-// Вызываем конструктор базового класса FocgmTerm и инициализируем поля.
-// Используем std::move для conjugations, чтобы избежать лишнего копирования множества.
-FieldTerm::FieldTerm(std::string letter, 
-                     TermCategory category, 
-                     int num, 
-                     std::set<char> conj,
-                     int point, 
-                     int lorenz, 
-                     int momentum)
-    : FocgmTerm(std::move(letter), category),
-      numerationValue(num),
-      conjugations(std::move(conj)),
-      pointIndex(point),
-      lorenzIndex(lorenz),
-      momentumValue(momentum) {}
-
-// Геттеры
-int FieldTerm::get_numeration() const {
-    return numerationValue;
-}
-
-const std::set<char>& FieldTerm::get_conjugations() const {
-    return conjugations;
-}
-
-int FieldTerm::get_point() const {
-    return pointIndex;
-}
-
-int FieldTerm::get_lorenz_index() const {
-    return lorenzIndex;
-}
-
-int FieldTerm::get_momentum() const {
-    return momentumValue;
-}
-
-// Пока что заглушка
-std::string FieldTerm::to_string() const {
-    return "Заглушка"; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-// ==========================================
-// GeneratorTerm (Генераторы)
-// ==========================================
-GeneratorTerm::GeneratorTerm(std::string letter, std::vector<int> lower, std::vector<int> upper)
-    : FocgmTerm(std::move(letter), TermCategory::Generator),
-      lowerIndices(std::move(lower)),
-      upperIndices(std::move(upper)) {}
-
-const std::vector<int>& GeneratorTerm::get_lower_indices() const {
-    return lowerIndices;
-}
-
-const std::vector<int>& GeneratorTerm::get_upper_indices() const {
-    return upperIndices;
-}
-
-std::string GeneratorTerm::to_string() const {
-    return ""; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-
-// ==========================================
-// ConstantTerm (Константы)
-// ==========================================
-ConstantTerm::ConstantTerm(std::string letter, std::optional<int> num, 
-                           std::optional<int> power, std::optional<int> momentum)
-    : FocgmTerm(std::move(letter), TermCategory::Constant),
-      numerationValue(num),
-      powerValue(power),
-      momentumValue(momentum) {}
-
-std::optional<int> ConstantTerm::get_numeration() const {
-    return numerationValue;
-}
-
-std::optional<int> ConstantTerm::get_power() const {
-    return powerValue;
-}
-
-std::optional<int> ConstantTerm::get_momentum() const {
-    return momentumValue;
-}
-
-std::string ConstantTerm::to_string() const {
-    return ""; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-
-// ==========================================
-// FractionTerm (Численные дроби и коэффициенты)
-// ==========================================
-FractionTerm::FractionTerm(int num, int den)
-    : FocgmTerm("", TermCategory::Fraction), // У числа нет буквы, передаем пустую строку
-      numerator(num),
-      denominator(den) {
-    // Защита от деления на ноль на этапе создания узла дерева
-    if (den == 0) {
-        throw std::invalid_argument("Знаменатель не может быть нулем!");
+// ============================================================================
+// EXPRESSION
+// ============================================================================
+Expression::Expression(const Expression& other) {
+    components_.reserve(other.components_.size());
+    for (const auto& comp : other.components_) {
+        components_.push_back(comp->clone());
     }
 }
 
-int FractionTerm::get_numerator() const {
-    return numerator;
-}
-
-int FractionTerm::get_denominator() const {
-    return denominator;
-}
-
-std::string FractionTerm::to_string() const {
-    return ""; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-
-// ==========================================
-// OperatorTerm (Операторы)
-// ==========================================
-OperatorTerm::OperatorTerm(std::string letter, TermCategory category, 
-                           std::set<char> conj, int point, 
-                           std::optional<int> spinLow, std::optional<int> spinUp, 
-                           std::shared_ptr<FocgmTerm> arg)
-    : FocgmTerm(std::move(letter), category),
-      conjugations(std::move(conj)),
-      pointIndex(point),
-      spinorLower(spinLow),
-      spinorUpper(spinUp),
-      argument(std::move(arg)) {}
-
-const std::set<char>& OperatorTerm::get_conjugations() const {
-    return conjugations;
-}
-
-int OperatorTerm::get_point() const {
-    return pointIndex;
-}
-
-std::optional<int> OperatorTerm::get_spinor_lower() const {
-    return spinorLower;
-}
-
-std::optional<int> OperatorTerm::get_spinor_upper() const {
-    return spinorUpper;
-}
-
-std::shared_ptr<FocgmTerm> OperatorTerm::get_argument() const {
-    return argument;
-}
-
-std::string OperatorTerm::to_string() const {
-    return ""; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-
-// ==========================================
-// MomentumTerm (Импульсы)
-// ==========================================
-MomentumTerm::MomentumTerm(std::string letter, int momentum, int power)
-    : FocgmTerm(std::move(letter), TermCategory::Momentum),
-      momentumValue(momentum),
-      powerValue(power) {}
-
-int MomentumTerm::get_momentum() const {
-    return momentumValue;
-}
-
-int MomentumTerm::get_power() const {
-    return powerValue;
-}
-
-std::string MomentumTerm::to_string() const {
-    return ""; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-
-// ==========================================
-// DeltaFunctionTerm (Дельта-функции)
-// ==========================================
-DeltaFunctionTerm::DeltaFunctionTerm(std::string letter, int momentum, int p1, int p2)
-    : FocgmTerm(std::move(letter), TermCategory::DeltaFunction),
-      momentumValue(momentum),
-      point1(p1),
-      point2(p2) {}
-
-int DeltaFunctionTerm::get_momentum() const {
-    return momentumValue;
-}
-
-int DeltaFunctionTerm::get_point1() const {
-    return point1;
-}
-
-int DeltaFunctionTerm::get_point2() const {
-    return point2;
-}
-
-std::string DeltaFunctionTerm::to_string() const {
-    return ""; // TODO: Заглушка для будущего преобразования в формат Qgraf
-}
-
-
-
-// ==========================================
-// Propagator (Пропагаторы)
-// ==========================================
-Propagator::Propagator(Sentence fields, Sentence expression)
-    : fieldsProduct(std::move(fields)),
-      mathExpression(std::move(expression)) {}
-
-const Sentence& Propagator::get_fields_product() const {
-    return fieldsProduct;
-}
-
-const Sentence& Propagator::get_expression() const {
-    return mathExpression;
-}
-
-
-// ==========================================
-// Vertex (Вершины)
-// ==========================================
-Vertex::Vertex(Sentence expression)
-    : vertexExpression(std::move(expression)) {}
-
-const Sentence& Vertex::get_expression() const {
-    return vertexExpression;
-}
-
-
-// ==========================================
-// ProcessType (Входящие и выходящие линии)
-// ==========================================
-ProcessType::ProcessType(Sentence processLines)
-    : lines(std::move(processLines)) {}
-
-const Sentence& ProcessType::get_all_lines() const {
-    return lines;
-}
-
-Sentence ProcessType::get_incoming_lines() const {
-    Sentence incoming;
-    for (const auto& term : lines) {
-        // Проверка на nullptr (term) перед вызовом методов
-        if (term && term->get_category() == TermCategory::Field) {
-            // Безопасное приведение типов
-            auto fieldTerm = std::static_pointer_cast<FieldTerm>(term);
-            if (fieldTerm->get_momentum() < 0) {
-                incoming.push_back(term);
-            }
+Expression& Expression::operator=(const Expression& other) {
+    if (this != &other) {
+        components_.clear();
+        components_.reserve(other.components_.size());
+        for (const auto& comp : other.components_) {
+            components_.push_back(comp->clone());
         }
     }
-    return incoming;
+    return *this;
 }
 
-Sentence ProcessType::get_outgoing_lines() const {
-    Sentence outgoing;
-    for (const auto& term : lines) {
-        // Проверка на nullptr (term) перед вызовом методов
-        if (term && term->get_category() == TermCategory::Field) {
-            auto fieldTerm = std::static_pointer_cast<FieldTerm>(term);
-            if (fieldTerm->get_momentum() > 0) {
-                outgoing.push_back(term);
-            }
-        }
+void Expression::add_component(std::unique_ptr<Component> comp) {
+    if (comp) {
+        components_.push_back(std::move(comp));
     }
-    return outgoing;
 }
 
-// ==========================================
-// Theory (Глобальный контейнер)
-// ==========================================
-
-// Конструктор по умолчанию
-// Инициализируем theoryType пустым предложением, а числа нулями
-Theory::Theory() 
-    : theoryType(Sentence{}), 
-      loopsCount(0), 
-      orderValue(0) {}
-
-// Сеттеры
-void Theory::set_type(ProcessType type) {
-    theoryType = std::move(type);
+const std::vector<std::unique_ptr<Component>>& Expression::get_components() const noexcept {
+    return components_;
 }
 
-void Theory::set_filter_s(std::string filter) {
-    filterS = std::move(filter);
+std::vector<std::unique_ptr<Component>>& Expression::get_components_mut() noexcept {
+    return components_;
 }
 
-void Theory::set_filter_h(std::string filter) {
-    filterH = std::move(filter);
+// ============================================================================
+// 1. FIELD
+// ============================================================================
+Field::Field(char letter, int number, std::vector<char> conjugations, int point, 
+             int gauge_index, std::string momentum)
+    : letter_(letter), number_(number), conjugations_(std::move(conjugations)),
+      point_(point), gauge_index_(gauge_index), momentum_(std::move(momentum)),
+      is_source_(false) {}
+
+ComponentType Field::get_type() const noexcept { return ComponentType::Field; }
+
+std::unique_ptr<Component> Field::clone() const {
+    auto copy = std::make_unique<Field>(letter_, number_, conjugations_, point_, gauge_index_, momentum_);
+    copy->is_source_ = is_source_;
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
 }
 
-void Theory::add_option(std::string option) {
-    configOptions.push_back(std::move(option));
+bool Field::is_grassmann_odd() const noexcept {
+    // F - фермионы, C - духи, j - источники фермионов
+    return letter_ == 'F' || letter_ == 'C' || letter_ == 'j';
 }
 
-void Theory::set_loops(int loops) {
-    loopsCount = loops;
+char Field::get_letter() const noexcept { return letter_; }
+
+bool Field::has_conjugation(char type) const noexcept {
+    return std::find(conjugations_.begin(), conjugations_.end(), type) != conjugations_.end();
 }
 
-void Theory::set_order(int order) {
-    orderValue = order;
+const std::vector<char>& Field::get_conjugations() const noexcept {
+    return conjugations_;
 }
 
-void Theory::add_propagator(Propagator prop) {
-    theoryPropagators.push_back(std::move(prop));
+void Field::add_conjugation(char type) {
+    if (!has_conjugation(type)) {
+        conjugations_.push_back(type);
+    }
 }
 
-void Theory::add_vertex(Vertex vert) {
-    theoryVertexes.push_back(std::move(vert));
+void Field::remove_conjugation(char type) noexcept {
+    auto it = std::find(conjugations_.begin(), conjugations_.end(), type);
+    if (it != conjugations_.end()) {
+        conjugations_.erase(it);
+    }
 }
 
-// Геттеры
-const ProcessType& Theory::get_type() const {
-    return theoryType;
+void Field::clear_conjugations() noexcept {
+    conjugations_.clear();
 }
 
-int Theory::get_loops() const {
-    return loopsCount;
+void Field::convert_to_source() noexcept {
+    if (letter_ == 'F') letter_ = 'j';
+    else if (letter_ == 'V') letter_ = 'J';
+    // Можно добавить другие замены при необходимости
+    is_source_ = true;
 }
 
-int Theory::get_order() const {
-    return orderValue;
+bool Field::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Field) return false;
+    const auto& o = static_cast<const Field&>(other);
+    return letter_ == o.letter_ && number_ == o.number_ &&
+           conjugations_ == o.conjugations_ && point_ == o.point_ &&
+           gauge_index_ == o.gauge_index_ && momentum_ == o.momentum_ &&
+           is_source_ == o.is_source_;
 }
 
-const std::vector<Propagator>& Theory::get_propagators() const {
-    return theoryPropagators;
+// ============================================================================
+// 2. OPERATOR
+// ============================================================================
+Operator::Operator(char letter, std::vector<char> conjugations, int point,
+                   std::optional<int> spinor_index_down, std::optional<int> spinor_index_up,
+                   std::unique_ptr<Component> argument)
+    : letter_(letter), conjugations_(std::move(conjugations)), point_(point),
+      spinor_index_down_(spinor_index_down), spinor_index_up_(spinor_index_up),
+      argument_(std::move(argument)) {}
+
+Operator::Operator(const Operator& other)
+    : Component(other), letter_(other.letter_), conjugations_(other.conjugations_),
+      point_(other.point_), spinor_index_down_(other.spinor_index_down_),
+      spinor_index_up_(other.spinor_index_up_),
+      argument_(other.argument_ ? other.argument_->clone() : nullptr) {}
+
+Operator& Operator::operator=(const Operator& other) {
+    if (this != &other) {
+        Component::operator=(other);
+        letter_ = other.letter_;
+        conjugations_ = other.conjugations_;
+        point_ = other.point_;
+        spinor_index_down_ = other.spinor_index_down_;
+        spinor_index_up_ = other.spinor_index_up_;
+        argument_ = other.argument_ ? other.argument_->clone() : nullptr;
+    }
+    return *this;
 }
 
-const std::vector<Vertex>& Theory::get_vertexes() const {
-    return theoryVertexes;
+ComponentType Operator::get_type() const noexcept { return ComponentType::Operator; }
+
+std::unique_ptr<Component> Operator::clone() const {
+    auto copy = std::make_unique<Operator>(*this); // Используем конструктор копирования
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool Operator::is_grassmann_odd() const noexcept {
+    // Оператор D сам по себе не меняет грассманову четность, 
+    // она определяется его аргументом (полем внутри)
+    return argument_ ? argument_->is_grassmann_odd() : false;
+}
+
+Component* Operator::get_argument() const noexcept {
+    return argument_.get();
+}
+
+bool Operator::has_conjugation(char type) const noexcept {
+    return std::find(conjugations_.begin(), conjugations_.end(), type) != conjugations_.end();
+}
+
+const std::vector<char>& Operator::get_conjugations() const noexcept { return conjugations_; }
+
+void Operator::add_conjugation(char type) {
+    if (!has_conjugation(type)) conjugations_.push_back(type);
+}
+
+void Operator::remove_conjugation(char type) noexcept {
+    auto it = std::find(conjugations_.begin(), conjugations_.end(), type);
+    if (it != conjugations_.end()) conjugations_.erase(it);
+}
+
+void Operator::clear_conjugations() noexcept { conjugations_.clear(); }
+
+bool Operator::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Operator) return false;
+    const auto& o = static_cast<const Operator&>(other);
+    
+    bool args_equal = false;
+    if (argument_ && o.argument_) {
+        args_equal = argument_->is_structurally_equal(*o.argument_);
+    } else if (!argument_ && !o.argument_) {
+        args_equal = true;
+    }
+
+    return letter_ == o.letter_ && conjugations_ == o.conjugations_ &&
+           point_ == o.point_ && spinor_index_down_ == o.spinor_index_down_ &&
+           spinor_index_up_ == o.spinor_index_up_ && args_equal;
+}
+
+// ============================================================================
+// 3. CONSTANT
+// ============================================================================
+Constant::Constant(char letter, int power) : letter_(letter), power_(power) {}
+
+ComponentType Constant::get_type() const noexcept { return ComponentType::Constant; }
+
+std::unique_ptr<Component> Constant::clone() const {
+    auto copy = std::make_unique<Constant>(letter_, power_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool Constant::is_grassmann_odd() const noexcept { return false; }
+
+bool Constant::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Constant) return false;
+    const auto& o = static_cast<const Constant&>(other);
+    return letter_ == o.letter_ && power_ == o.power_;
+}
+
+// ============================================================================
+// 4. GENERATOR
+// ============================================================================
+Generator::Generator(char letter, std::vector<int> up_indices, std::vector<int> down_indices)
+    : letter_(letter), up_indices_(std::move(up_indices)), down_indices_(std::move(down_indices)) {}
+
+ComponentType Generator::get_type() const noexcept { return ComponentType::Generator; }
+
+std::unique_ptr<Component> Generator::clone() const {
+    auto copy = std::make_unique<Generator>(letter_, up_indices_, down_indices_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool Generator::is_grassmann_odd() const noexcept { return false; }
+
+bool Generator::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Generator) return false;
+    const auto& o = static_cast<const Generator&>(other);
+    return letter_ == o.letter_ && up_indices_ == o.up_indices_ && down_indices_ == o.down_indices_;
+}
+
+// ============================================================================
+// 5. RESERVED CONSTANT
+// ============================================================================
+ReservedConstant::ReservedConstant(char letter, int number, std::string momentum)
+    : letter_(letter), number_(number), momentum_(std::move(momentum)) {}
+
+ComponentType ReservedConstant::get_type() const noexcept { return ComponentType::ReservedConstant; }
+
+std::unique_ptr<Component> ReservedConstant::clone() const {
+    auto copy = std::make_unique<ReservedConstant>(letter_, number_, momentum_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool ReservedConstant::is_grassmann_odd() const noexcept { return false; }
+
+bool ReservedConstant::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::ReservedConstant) return false;
+    const auto& o = static_cast<const ReservedConstant&>(other);
+    return letter_ == o.letter_ && number_ == o.number_ && momentum_ == o.momentum_;
+}
+
+// ============================================================================
+// 6. MOMENTUM
+// ============================================================================
+Momentum::Momentum(char letter, std::string momentum_val, int power)
+    : letter_(letter), momentum_val_(std::move(momentum_val)), power_(power) {}
+
+ComponentType Momentum::get_type() const noexcept { return ComponentType::Momentum; }
+
+std::unique_ptr<Component> Momentum::clone() const {
+    auto copy = std::make_unique<Momentum>(letter_, momentum_val_, power_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool Momentum::is_grassmann_odd() const noexcept { return false; }
+
+bool Momentum::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Momentum) return false;
+    const auto& o = static_cast<const Momentum&>(other);
+    return letter_ == o.letter_ && momentum_val_ == o.momentum_val_ && power_ == o.power_;
+}
+
+// ============================================================================
+// 7. DELTA FUNCTION
+// ============================================================================
+DeltaFunction::DeltaFunction(char letter, std::string momentum, int point1, int point2)
+    : letter_(letter), momentum_(std::move(momentum)), point1_(point1), point2_(point2) {}
+
+ComponentType DeltaFunction::get_type() const noexcept { return ComponentType::DeltaFunction; }
+
+std::unique_ptr<Component> DeltaFunction::clone() const {
+    auto copy = std::make_unique<DeltaFunction>(letter_, momentum_, point1_, point2_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool DeltaFunction::is_grassmann_odd() const noexcept { return false; }
+
+bool DeltaFunction::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::DeltaFunction) return false;
+    const auto& o = static_cast<const DeltaFunction&>(other);
+    return letter_ == o.letter_ && momentum_ == o.momentum_ && point1_ == o.point1_ && point2_ == o.point2_;
+}
+
+// ============================================================================
+// 8. COMPLEX CONSTANT
+// ============================================================================
+ComplexConstant::ComplexConstant(std::string numerator, std::optional<std::string> denominator)
+    : numerator_(std::move(numerator)), denominator_(std::move(denominator)) {}
+
+ComponentType ComplexConstant::get_type() const noexcept { return ComponentType::ComplexConstant; }
+
+std::unique_ptr<Component> ComplexConstant::clone() const {
+    auto copy = std::make_unique<ComplexConstant>(numerator_, denominator_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool ComplexConstant::is_grassmann_odd() const noexcept { return false; }
+
+bool ComplexConstant::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::ComplexConstant) return false;
+    const auto& o = static_cast<const ComplexConstant&>(other);
+    return numerator_ == o.numerator_ && denominator_ == o.denominator_;
+}
+
+// ============================================================================
+// 9. NUMERIC CONSTANT
+// ============================================================================
+NumericConstant::NumericConstant(int numerator, int denominator) 
+    : numerator_(numerator), denominator_(denominator) {
+    if (denominator_ == 0) throw std::invalid_argument("Denominator cannot be zero");
+    
+    // Сразу упрощаем дробь
+    int g = std::gcd(numerator_, denominator_);
+    numerator_ /= g;
+    denominator_ /= g;
+    
+    // Знаменатель всегда должен быть положительным
+    if (denominator_ < 0) {
+        numerator_ = -numerator_;
+        denominator_ = -denominator_;
+    }
+}
+
+ComponentType NumericConstant::get_type() const noexcept { return ComponentType::NumericConstant; }
+
+std::unique_ptr<Component> NumericConstant::clone() const {
+    auto copy = std::make_unique<NumericConstant>(numerator_, denominator_);
+    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
+    return copy;
+}
+
+bool NumericConstant::is_grassmann_odd() const noexcept { return false; }
+
+int NumericConstant::get_numerator() const noexcept { return numerator_; }
+int NumericConstant::get_denominator() const noexcept { return denominator_; }
+
+void NumericConstant::multiply_by(const NumericConstant& other) noexcept {
+    numerator_ *= other.numerator_;
+    denominator_ *= other.denominator_;
+    
+    int g = std::gcd(numerator_, denominator_);
+    numerator_ /= g;
+    denominator_ /= g;
+    
+    if (denominator_ < 0) {
+        numerator_ = -numerator_;
+        denominator_ = -denominator_;
+    }
+}
+
+void NumericConstant::multiply_by(int multiplier) noexcept {
+    numerator_ *= multiplier;
+    
+    int g = std::gcd(numerator_, denominator_);
+    numerator_ /= g;
+    denominator_ /= g;
+    
+    if (denominator_ < 0) {
+        numerator_ = -numerator_;
+        denominator_ = -denominator_;
+    }
+}
+
+bool NumericConstant::is_structurally_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::NumericConstant) return false;
+    const auto& o = static_cast<const NumericConstant&>(other);
+    return numerator_ == o.numerator_ && denominator_ == o.denominator_;
 }
 
 } // namespace dg::core

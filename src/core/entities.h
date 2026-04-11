@@ -31,13 +31,18 @@ public:
     [[nodiscard]] virtual std::unique_ptr<Component> clone() const = 0;
     [[nodiscard]] virtual bool is_grassmann_odd() const noexcept = 0;
     [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const = 0;
+    
     void set_qgraf_id(int id) noexcept;
     [[nodiscard]] std::optional<int> get_qgraf_id() const noexcept;
 
 protected:
     Component() = default;
+    
+    // Правило пяти для базового класса
     Component(const Component& other) = default;
+    Component(Component&& other) noexcept = default;
     Component& operator=(const Component& other) = default;
+    Component& operator=(Component&& other) noexcept = default;
 
 private:
     std::optional<int> qgraf_id_ = std::nullopt;
@@ -50,11 +55,11 @@ class Expression {
 public:
     Expression() = default;
     
-    // Правило пяти: конструкторы копирования и перемещения
+    // Copy-and-Swap idiom
     Expression(const Expression& other);
-    Expression& operator=(const Expression& other);
+    Expression& operator=(Expression other) noexcept; // Передача по значению
     Expression(Expression&&) noexcept = default;
-    Expression& operator=(Expression&&) noexcept = default;
+    // Оператор перемещения покрывается оператором присваивания по значению
 
     void add_component(std::unique_ptr<Component> comp);
 
@@ -65,45 +70,36 @@ private:
     std::vector<std::unique_ptr<Component>> components_;
 };
 
+// ============================================================================
+// НАРАСТАЮЩИЕ КОМПОНЕНТЫ
+// ============================================================================
 
 // 1. Поля (F, V, C, j, J)
 class Field : public Component {
 public:
-    // Конструктор теперь принимает вектор символов сопряжения
     Field(char letter, int number, std::vector<char> conjugations, int point, 
           int gauge_index, std::string momentum);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
     [[nodiscard]] char get_letter() const noexcept;
     
-    // --- НОВЫЙ ИНТЕРФЕЙС СОПРЯЖЕНИЙ ---
-    
-    // Проверить наличие конкретного сопряжения (например, has_conjugation('#'))
+    // --- ИНТЕРФЕЙС СОПРЯЖЕНИЙ ---
     [[nodiscard]] bool has_conjugation(char type) const noexcept;
-    
-    // Получить весь список сопряжений (для вывода или сложного анализа)
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept;
-    
-    // Добавить сопряжение (могут дополняться)
     void add_conjugation(char type);
-    
-    // Удалить конкретное сопряжение (удалит первое вхождение)
     void remove_conjugation(char type) noexcept;
-    
-    // Полностью очистить все сопряжения (удобно для вашего алгоритма)
     void clear_conjugations() noexcept;
-
-    // ------------------------------------
 
     void convert_to_source() noexcept;
 
 private:
     char letter_;
     int number_;
-    std::vector<char> conjugations_; // <-- Заменили bool
+    std::vector<char> conjugations_;
     int point_;
     int gauge_index_;
     std::string momentum_;
@@ -125,10 +121,13 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
-    [[nodiscard]] Component* get_argument() const noexcept;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
-    // --- НОВЫЙ ИНТЕРФЕЙС СОПРЯЖЕНИЙ ---
+    // --- ИСПРАВЛЕННАЯ CONST-CORRECTNESS ---
+    [[nodiscard]] const Component* get_argument() const noexcept;
+    [[nodiscard]] Component* get_argument() noexcept;
+
+    // --- ИНТЕРФЕЙС СОПРЯЖЕНИЙ ---
     [[nodiscard]] bool has_conjugation(char type) const noexcept;
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept;
     void add_conjugation(char type);
@@ -137,7 +136,7 @@ public:
 
 private:
     char letter_;
-    std::vector<char> conjugations_; // <-- Заменили bool
+    std::vector<char> conjugations_;
     int point_;
     std::optional<int> spinor_index_down_;
     std::optional<int> spinor_index_up_;
@@ -152,7 +151,8 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
 private:
     char letter_;
     int power_;
@@ -166,7 +166,8 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
 private:
     char letter_;
     std::vector<int> up_indices_;
@@ -181,7 +182,8 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
 private:
     char letter_;
     int number_;
@@ -196,7 +198,8 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
 private:
     char letter_;
     std::string momentum_val_;
@@ -211,7 +214,8 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
 private:
     char letter_;
     std::string momentum_;
@@ -227,7 +231,8 @@ public:
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
 private:
     std::string numerator_;
     std::optional<std::string> denominator_;
@@ -236,20 +241,18 @@ private:
 // 9. Числовые константы и дроби (например, 1/128, 1/2, -1)
 class NumericConstant : public Component {
 public:
-    // По умолчанию знаменатель равен 1 (для целых чисел вроде -1 или 2)
     explicit NumericConstant(int numerator, int denominator = 1);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
-    [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const override;
+    [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
     void multiply_by(const NumericConstant& other) noexcept;
-    // Возможно, стоит добавить статический метод для сокращения дробей (НОД)
+    void multiply_by(int multiplier) noexcept; 
+    
     [[nodiscard]] int get_numerator() const noexcept;
     [[nodiscard]] int get_denominator() const noexcept;
-    
-    // Метод для изменения знака при перестановке грассмановых полей
-    void multiply_by(int multiplier) noexcept; 
 
 private:
     int numerator_;

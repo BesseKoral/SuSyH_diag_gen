@@ -26,14 +26,9 @@ Expression::Expression(const Expression& other) {
     }
 }
 
-Expression& Expression::operator=(const Expression& other) {
-    if (this != &other) {
-        components_.clear();
-        components_.reserve(other.components_.size());
-        for (const auto& comp : other.components_) {
-            components_.push_back(comp->clone());
-        }
-    }
+// Использование идиомы Copy-and-Swap. Гарантирует строгую безопасность исключений.
+Expression& Expression::operator=(Expression other) noexcept {
+    components_.swap(other.components_);
     return *this;
 }
 
@@ -63,14 +58,11 @@ Field::Field(char letter, int number, std::vector<char> conjugations, int point,
 ComponentType Field::get_type() const noexcept { return ComponentType::Field; }
 
 std::unique_ptr<Component> Field::clone() const {
-    auto copy = std::make_unique<Field>(letter_, number_, conjugations_, point_, gauge_index_, momentum_);
-    copy->is_source_ = is_source_;
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    // Неявно сгенерированный конструктор копирования скопирует всё, включая базовый Component (с qgraf_id_)
+    return std::make_unique<Field>(*this);
 }
 
 bool Field::is_grassmann_odd() const noexcept {
-    // F - фермионы, C - духи, j - источники фермионов
     return letter_ == 'F' || letter_ == 'C' || letter_ == 'j';
 }
 
@@ -104,7 +96,6 @@ void Field::clear_conjugations() noexcept {
 void Field::convert_to_source() noexcept {
     if (letter_ == 'F') letter_ = 'j';
     else if (letter_ == 'V') letter_ = 'J';
-    // Можно добавить другие замены при необходимости
     is_source_ = true;
 }
 
@@ -149,18 +140,18 @@ Operator& Operator::operator=(const Operator& other) {
 ComponentType Operator::get_type() const noexcept { return ComponentType::Operator; }
 
 std::unique_ptr<Component> Operator::clone() const {
-    auto copy = std::make_unique<Operator>(*this); // Используем конструктор копирования
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<Operator>(*this);
 }
 
 bool Operator::is_grassmann_odd() const noexcept {
-    // Оператор D сам по себе не меняет грассманову четность, 
-    // она определяется его аргументом (полем внутри)
     return argument_ ? argument_->is_grassmann_odd() : false;
 }
 
-Component* Operator::get_argument() const noexcept {
+const Component* Operator::get_argument() const noexcept {
+    return argument_.get();
+}
+
+Component* Operator::get_argument() noexcept {
     return argument_.get();
 }
 
@@ -205,9 +196,7 @@ Constant::Constant(char letter, int power) : letter_(letter), power_(power) {}
 ComponentType Constant::get_type() const noexcept { return ComponentType::Constant; }
 
 std::unique_ptr<Component> Constant::clone() const {
-    auto copy = std::make_unique<Constant>(letter_, power_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<Constant>(*this);
 }
 
 bool Constant::is_grassmann_odd() const noexcept { return false; }
@@ -227,9 +216,7 @@ Generator::Generator(char letter, std::vector<int> up_indices, std::vector<int> 
 ComponentType Generator::get_type() const noexcept { return ComponentType::Generator; }
 
 std::unique_ptr<Component> Generator::clone() const {
-    auto copy = std::make_unique<Generator>(letter_, up_indices_, down_indices_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<Generator>(*this);
 }
 
 bool Generator::is_grassmann_odd() const noexcept { return false; }
@@ -249,9 +236,7 @@ ReservedConstant::ReservedConstant(char letter, int number, std::string momentum
 ComponentType ReservedConstant::get_type() const noexcept { return ComponentType::ReservedConstant; }
 
 std::unique_ptr<Component> ReservedConstant::clone() const {
-    auto copy = std::make_unique<ReservedConstant>(letter_, number_, momentum_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<ReservedConstant>(*this);
 }
 
 bool ReservedConstant::is_grassmann_odd() const noexcept { return false; }
@@ -271,9 +256,7 @@ Momentum::Momentum(char letter, std::string momentum_val, int power)
 ComponentType Momentum::get_type() const noexcept { return ComponentType::Momentum; }
 
 std::unique_ptr<Component> Momentum::clone() const {
-    auto copy = std::make_unique<Momentum>(letter_, momentum_val_, power_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<Momentum>(*this);
 }
 
 bool Momentum::is_grassmann_odd() const noexcept { return false; }
@@ -293,9 +276,7 @@ DeltaFunction::DeltaFunction(char letter, std::string momentum, int point1, int 
 ComponentType DeltaFunction::get_type() const noexcept { return ComponentType::DeltaFunction; }
 
 std::unique_ptr<Component> DeltaFunction::clone() const {
-    auto copy = std::make_unique<DeltaFunction>(letter_, momentum_, point1_, point2_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<DeltaFunction>(*this);
 }
 
 bool DeltaFunction::is_grassmann_odd() const noexcept { return false; }
@@ -315,9 +296,7 @@ ComplexConstant::ComplexConstant(std::string numerator, std::optional<std::strin
 ComponentType ComplexConstant::get_type() const noexcept { return ComponentType::ComplexConstant; }
 
 std::unique_ptr<Component> ComplexConstant::clone() const {
-    auto copy = std::make_unique<ComplexConstant>(numerator_, denominator_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<ComplexConstant>(*this);
 }
 
 bool ComplexConstant::is_grassmann_odd() const noexcept { return false; }
@@ -335,12 +314,10 @@ NumericConstant::NumericConstant(int numerator, int denominator)
     : numerator_(numerator), denominator_(denominator) {
     if (denominator_ == 0) throw std::invalid_argument("Denominator cannot be zero");
     
-    // Сразу упрощаем дробь
     int g = std::gcd(numerator_, denominator_);
     numerator_ /= g;
     denominator_ /= g;
     
-    // Знаменатель всегда должен быть положительным
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
@@ -350,9 +327,7 @@ NumericConstant::NumericConstant(int numerator, int denominator)
 ComponentType NumericConstant::get_type() const noexcept { return ComponentType::NumericConstant; }
 
 std::unique_ptr<Component> NumericConstant::clone() const {
-    auto copy = std::make_unique<NumericConstant>(numerator_, denominator_);
-    if (get_qgraf_id()) copy->set_qgraf_id(*get_qgraf_id());
-    return copy;
+    return std::make_unique<NumericConstant>(*this);
 }
 
 bool NumericConstant::is_grassmann_odd() const noexcept { return false; }

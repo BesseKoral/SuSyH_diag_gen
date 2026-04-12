@@ -51,14 +51,14 @@ public:
     // Базовый доступ
     [[nodiscard]] const std::vector<std::unique_ptr<Component>>& get_components() const noexcept;
     std::vector<std::unique_ptr<Component>>& get_components_mut() noexcept;
-
+    [[nodiscard]] bool is_structurally_equal(const Expression& other) const;
     [[nodiscard]] bool has_type(ComponentType type) const noexcept;
     [[nodiscard]] bool has_operators() const noexcept { return has_type(ComponentType::Operator); }
 
     [[nodiscard]] Expression clone_without_operators() const;
 
     [[nodiscard]] std::vector<const Component*> get_components_of_type(ComponentType type) const;
-    
+    void get_components_of_type(ComponentType type, std::vector<const Component*>& out_components) const;
 
 private:
     std::vector<std::unique_ptr<Component>> components_;
@@ -229,18 +229,25 @@ struct MathToken {
     char op_symbol{'\0'};
     std::unique_ptr<Component> component{nullptr};
 
-    // Конструктор для оператора
     explicit MathToken(char op) : type(MathTokenType::Operator), op_symbol(op) {}
 
-    // Конструктор для компоненты
     explicit MathToken(std::unique_ptr<Component> comp) 
         : type(MathTokenType::Component), component(std::move(comp)) {}
 
-    // Обязательный конструктор копирования (из-за unique_ptr)
     MathToken(const MathToken& other) : type(other.type), op_symbol(other.op_symbol) {
         if (other.component) {
             component = other.component->clone();
         }
+    }
+    
+    // ДОБАВЛЕНО: Оператор копирующего присваивания
+    MathToken& operator=(const MathToken& other) {
+        if (this != &other) {
+            type = other.type;
+            op_symbol = other.op_symbol;
+            component = other.component ? other.component->clone() : nullptr;
+        }
+        return *this;
     }
     
     MathToken(MathToken&&) noexcept = default;

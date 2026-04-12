@@ -2,18 +2,28 @@
 #include <numeric>   // Для std::gcd
 #include <stdexcept>
 #include <tuple>     // Для удобного сравнения полей
+#include <algorithm> // Для std::find
 
 namespace dg::core {
 
-// ============================================================================
-// COMPONENT
-// ============================================================================
-void Component::set_qgraf_id(int id) noexcept {
-    qgraf_id_ = id;
-}
-
-std::optional<int> Component::get_qgraf_id() const noexcept {
-    return qgraf_id_;
+// Вспомогательная функция для глубокого сравнения потока токенов MathToken.
+// Прячем её в анонимном пространстве имен, чтобы она не "светилась" вне этого файла.
+namespace {
+    bool are_tokens_equal(const std::vector<MathToken>& a, const std::vector<MathToken>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (a[i].type != b[i].type) return false;
+            
+            if (a[i].type == MathTokenType::Operator) {
+                if (a[i].op_symbol != b[i].op_symbol) return false;
+            } else {
+                // Если это компоненты, рекурсивно вызываем их структурное сравнение
+                if (!a[i].component || !b[i].component) return false; // Защита от nullptr
+                if (!a[i].component->is_structurally_equal(*b[i].component)) return false;
+            }
+        }
+        return true;
+    }
 }
 
 // ============================================================================
@@ -46,27 +56,91 @@ std::vector<std::unique_ptr<Component>>& Expression::get_components_mut() noexce
     return components_;
 }
 
+bool Expression::has_type(ComponentType type) const noexcept {
+    for (const auto& comp : components_) {
+        if (comp->get_type() == type) return true;
+    }
+    return false;
+}
+
+Expression Expression::clone_without_operators() const {
+    Expression result;
+    for (const auto& comp : components_) {
+        if (comp->get_type() == ComponentType::Operator) {
+            // "Снимаем" оператор и клонируем только его аргумент (поле)
+            const auto* op = static_cast<const Operator*>(comp.get());
+            result.add_component(op->get_argument()->clone());
+        } else {
+            result.add_component(comp->clone());
+        }
+    }
+    return result;
+}
+
+std::vector<const Component*> Expression::get_components_of_type(ComponentType type) const {
+    std::vector<const Component*> result;
+    for (const auto& comp : components_) {
+        if (comp->get_type() == type) {
+            result.push_back(comp.get());
+        }
+    }
+    return result;
+}
+
+void Expression::get_components_of_type(ComponentType type, std::vector<const Component*>& out_components) const {
+    out_components.clear();
+    // Резервируем память, чтобы избежать реаллокаций. В худшем случае элементов столько же, сколько в выражении.
+    out_components.reserve(components_.size()); 
+    for (const auto& comp : components_) {
+        if (comp->get_type() == type) {
+            out_components.push_back(comp.get());
+        }
+    }
+}
+
+bool Expression::is_structurally_equal(const Expression& other) const {
+    if (components_.size() != other.components_.size()) return false;
+    
+    // Независимое от порядка сравнение
+    std::vector<bool> matched(other.components_.size(), false);
+    for (const auto& comp1 : components_) {
+        bool found = false;
+        for (size_t i = 0; i < other.components_.size(); ++i) {
+            if (!matched[i] && comp1->is_structurally_equal(*other.components_[i])) {
+                matched[i] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
 // ============================================================================
 // 1. FIELD
 // ============================================================================
 Field::Field(char letter, int number, std::vector<char> conjugations, int point, 
-             int gauge_index, std::string momentum)
+             int gauge_index, std::string momentum, bool is_fermionic)
     : letter_(letter), number_(number), conjugations_(std::move(conjugations)),
       point_(point), gauge_index_(gauge_index), momentum_(std::move(momentum)),
-      is_source_(false) {}
+      is_source_(false), is_fermionic_(is_fermionic), qgraf_id_(std::nullopt) {}
 
 ComponentType Field::get_type() const noexcept { return ComponentType::Field; }
 
 std::unique_ptr<Component> Field::clone() const {
-    // Неявно сгенерированный конструктор копирования скопирует всё, включая базовый Component (с qgraf_id_)
     return std::make_unique<Field>(*this);
 }
 
 bool Field::is_grassmann_odd() const noexcept {
-    return letter_ == 'F' || letter_ == 'C' || letter_ == 'j';
+    return is_fermionic_; // Теперь логика чистая, опирается на флаг из конструктора
 }
 
 char Field::get_letter() const noexcept { return letter_; }
+
+void Field::set_qgraf_id(int id) noexcept { qgraf_id_ = id; }
+
+std::optional<int> Field::get_qgraf_id() const noexcept { return qgraf_id_; }
 
 bool Field::has_conjugation(char type) const noexcept {
     return std::find(conjugations_.begin(), conjugations_.end(), type) != conjugations_.end();
@@ -96,17 +170,25 @@ void Field::clear_conjugations() noexcept {
 void Field::convert_to_source() noexcept {
     if (letter_ == 'F') letter_ = 'j';
     else if (letter_ == 'V') letter_ = 'J';
+    else if (letter_ == 'C') letter_ = 'Jc'; // ДОБАВЛЕНО: духи Фаддеева-Попова
+    // Можно добавить 'U' -> 'u' и т.д., в зависимости от спецификации
     is_source_ = true;
 }
+
+bool Field::is_source() const noexcept { return is_source_; }
 
 bool Field::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Field) return false;
     const auto& o = static_cast<const Field&>(other);
+    // Добавили сравнение qgraf_id_
     return letter_ == o.letter_ && number_ == o.number_ &&
            conjugations_ == o.conjugations_ && point_ == o.point_ &&
            gauge_index_ == o.gauge_index_ && momentum_ == o.momentum_ &&
-           is_source_ == o.is_source_;
+           is_source_ == o.is_source_ && qgraf_id_ == o.qgraf_id_ &&
+           is_fermionic_ == o.is_fermionic_;
 }
+
+
 
 // ============================================================================
 // 2. OPERATOR
@@ -290,7 +372,8 @@ bool DeltaFunction::is_structurally_equal(const Component& other) const {
 // ============================================================================
 // 8. COMPLEX CONSTANT
 // ============================================================================
-ComplexConstant::ComplexConstant(std::string numerator, std::optional<std::string> denominator)
+ComplexConstant::ComplexConstant(std::vector<MathToken> numerator, 
+                                 std::optional<std::vector<MathToken>> denominator)
     : numerator_(std::move(numerator)), denominator_(std::move(denominator)) {}
 
 ComponentType ComplexConstant::get_type() const noexcept { return ComponentType::ComplexConstant; }
@@ -301,10 +384,32 @@ std::unique_ptr<Component> ComplexConstant::clone() const {
 
 bool ComplexConstant::is_grassmann_odd() const noexcept { return false; }
 
+const std::vector<MathToken>& ComplexConstant::get_numerator() const noexcept {
+    return numerator_;
+}
+
+bool ComplexConstant::has_denominator() const noexcept {
+    return denominator_.has_value();
+}
+
+const std::vector<MathToken>& ComplexConstant::get_denominator() const {
+    return denominator_.value();
+}
+
 bool ComplexConstant::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::ComplexConstant) return false;
     const auto& o = static_cast<const ComplexConstant&>(other);
-    return numerator_ == o.numerator_ && denominator_ == o.denominator_;
+    
+    // Сравниваем числители через нашу новую мощную функцию
+    if (!are_tokens_equal(numerator_, o.numerator_)) return false;
+    
+    // Сравниваем знаменатели
+    if (denominator_.has_value() != o.denominator_.has_value()) return false;
+    if (denominator_.has_value()) {
+        if (!are_tokens_equal(*denominator_, *o.denominator_)) return false;
+    }
+    
+    return true;
 }
 
 // ============================================================================

@@ -120,7 +120,7 @@ bool Expression::is_structurally_equal(const Expression& other) const {
 // ============================================================================
 // 1. FIELD
 // ============================================================================
-Field::Field(char letter, int number, std::vector<char> conjugations, int point, 
+Field::Field(std::string letter, int number, std::vector<char> conjugations, int point, 
              int gauge_index, std::string momentum, bool is_fermionic)
     : letter_(letter), number_(number), conjugations_(std::move(conjugations)),
       point_(point), gauge_index_(gauge_index), momentum_(std::move(momentum)),
@@ -136,7 +136,7 @@ bool Field::is_grassmann_odd() const noexcept {
     return is_fermionic_; // Теперь логика чистая, опирается на флаг из конструктора
 }
 
-char Field::get_letter() const noexcept { return letter_; }
+const std::string& Field::get_letter() const noexcept { return letter_; }
 
 void Field::set_qgraf_id(int id) noexcept { qgraf_id_ = id; }
 
@@ -168,9 +168,9 @@ void Field::clear_conjugations() noexcept {
 }
 
 void Field::convert_to_source() noexcept {
-    if (letter_ == 'F') letter_ = 'j';
-    else if (letter_ == 'V') letter_ = 'J';
-    else if (letter_ == 'C') letter_ = 'Jc'; // ДОБАВЛЕНО: духи Фаддеева-Попова
+    if (letter_ == "F") letter_ = "j";
+    else if (letter_ == "V") letter_ = "J";
+    else if (letter_ == "C") letter_ = "Jc"; // ДОБАВЛЕНО: духи Фаддеева-Попова
     // Можно добавить 'U' -> 'u' и т.д., в зависимости от спецификации
     is_source_ = true;
 }

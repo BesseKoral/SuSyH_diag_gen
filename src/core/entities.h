@@ -66,7 +66,7 @@ private:
 
 class Field : public Component {
 public:
-    Field(char letter, int number, std::vector<char> conjugations, int point, 
+    Field(std::string letter, int number, std::vector<char> conjugations, int point, 
           int gauge_index, std::string momentum, bool is_fermionic);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
@@ -74,7 +74,7 @@ public:
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
-    [[nodiscard]] char get_letter() const noexcept;
+    [[nodiscard]] const std::string& get_letter() const noexcept;
     
     void set_qgraf_id(int id) noexcept;
     [[nodiscard]] std::optional<int> get_qgraf_id() const noexcept;
@@ -89,7 +89,7 @@ public:
     [[nodiscard]] bool is_source() const noexcept; // Понадобится при сравнении полей
 
 private:
-    char letter_;
+    std::string letter_;
     int number_;
     std::vector<char> conjugations_;
     int point_;
@@ -303,7 +303,6 @@ private:
 
 
 // Higher Structures
-
 struct Propagator {
     Expression fields;
     Expression analytical_part;

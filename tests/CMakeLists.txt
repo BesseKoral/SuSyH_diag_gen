@@ -1,5 +1,13 @@
-# Создаем исполняемый файл для твоих кастомных тестов
-add_executable(run_tests test_main.cpp)
+# Используем абсолютные пути от корня проекта, чтобы избежать путаницы
+add_executable(run_tests 
+    test_main.cpp 
+    ${CMAKE_SOURCE_DIR}/src/core/entities.cpp
+)
+
+# Указываем, где искать entities.h
+target_include_directories(run_tests PRIVATE 
+    ${CMAKE_SOURCE_DIR}/src/core
+)
 
 # Смягченные флаги: проверяем код на адекватность, но без фанатизма (-Werror убрали)
 target_compile_options(run_tests PRIVATE 

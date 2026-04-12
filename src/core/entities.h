@@ -20,65 +20,54 @@ enum class ComponentType {
     NumericConstant 
 };
 
-// ============================================================================
-// БАЗОВЫЙ ИНТЕРФЕЙС УЗЛА AST
-// ============================================================================
+// Base AST-node
 class Component {
 public:
     virtual ~Component() = default;
 
-    [[nodiscard]] virtual ComponentType get_type() const noexcept = 0;
+    [[nodiscard]] virtual ComponentType get_type() const noexcept = 0; 
     [[nodiscard]] virtual std::unique_ptr<Component> clone() const = 0;
     [[nodiscard]] virtual bool is_grassmann_odd() const noexcept = 0;
     [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const = 0;
-    
-    void set_qgraf_id(int id) noexcept;
-    [[nodiscard]] std::optional<int> get_qgraf_id() const noexcept;
 
 protected:
     Component() = default;
-    
-    // Правило пяти для базового класса
     Component(const Component& other) = default;
     Component(Component&& other) noexcept = default;
     Component& operator=(const Component& other) = default;
     Component& operator=(Component&& other) noexcept = default;
-
-private:
-    std::optional<int> qgraf_id_ = std::nullopt;
 };
 
-// ============================================================================
-// КОНТЕЙНЕР ВЫРАЖЕНИЯ
-// ============================================================================
+// Container that contains components of all kinds
 class Expression {
 public:
     Expression() = default;
-    
-    // Copy-and-Swap idiom
-    Expression(const Expression& other);
-    Expression& operator=(Expression other) noexcept; // Передача по значению
+    Expression(const Expression& other); // Должен делать глубокую копию (deep copy)
+    Expression& operator=(Expression other) noexcept; 
     Expression(Expression&&) noexcept = default;
-    // Оператор перемещения покрывается оператором присваивания по значению
 
     void add_component(std::unique_ptr<Component> comp);
 
+    // Базовый доступ
     [[nodiscard]] const std::vector<std::unique_ptr<Component>>& get_components() const noexcept;
     std::vector<std::unique_ptr<Component>>& get_components_mut() noexcept;
+
+    [[nodiscard]] bool has_type(ComponentType type) const noexcept;
+    [[nodiscard]] bool has_operators() const noexcept { return has_type(ComponentType::Operator); }
+
+    [[nodiscard]] Expression clone_without_operators() const;
+
+    [[nodiscard]] std::vector<const Component*> get_components_of_type(ComponentType type) const;
+    
 
 private:
     std::vector<std::unique_ptr<Component>> components_;
 };
 
-// ============================================================================
-// НАРАСТАЮЩИЕ КОМПОНЕНТЫ
-// ============================================================================
-
-// 1. Поля (F, V, C, j, J)
 class Field : public Component {
 public:
     Field(char letter, int number, std::vector<char> conjugations, int point, 
-          int gauge_index, std::string momentum);
+          int gauge_index, std::string momentum, bool is_fermionic);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -87,7 +76,9 @@ public:
 
     [[nodiscard]] char get_letter() const noexcept;
     
-    // --- ИНТЕРФЕЙС СОПРЯЖЕНИЙ ---
+    void set_qgraf_id(int id) noexcept;
+    [[nodiscard]] std::optional<int> get_qgraf_id() const noexcept;
+
     [[nodiscard]] bool has_conjugation(char type) const noexcept;
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept;
     void add_conjugation(char type);
@@ -95,6 +86,7 @@ public:
     void clear_conjugations() noexcept;
 
     void convert_to_source() noexcept;
+    [[nodiscard]] bool is_source() const noexcept; // Понадобится при сравнении полей
 
 private:
     char letter_;
@@ -103,10 +95,13 @@ private:
     int point_;
     int gauge_index_;
     std::string momentum_;
-    bool is_source_;
+    
+    bool is_source_{false};
+    bool is_fermionic_; 
+    std::optional<int> qgraf_id_{std::nullopt}; 
 };
 
-// 2. Операторы (D)
+// 2. Operators, that act on Fields (D)
 class Operator : public Component {
 public:
     Operator(char letter, std::vector<char> conjugations, int point,
@@ -123,11 +118,10 @@ public:
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
-    // --- ИСПРАВЛЕННАЯ CONST-CORRECTNESS ---
     [[nodiscard]] const Component* get_argument() const noexcept;
     [[nodiscard]] Component* get_argument() noexcept;
 
-    // --- ИНТЕРФЕЙС СОПРЯЖЕНИЙ ---
+    // conjugation interface
     [[nodiscard]] bool has_conjugation(char type) const noexcept;
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept;
     void add_conjugation(char type);
@@ -143,7 +137,7 @@ private:
     std::unique_ptr<Component> argument_;
 };
 
-// 3. Константы (i, e)
+// 3. Classic constants (i, e)
 class Constant : public Component {
 public:
     explicit Constant(char letter, int power = 1);
@@ -158,7 +152,7 @@ private:
     int power_;
 };
 
-// 4. Генераторы (y, T, f)
+// 4. Generators (y, T, f)
 class Generator : public Component {
 public:
     Generator(char letter, std::vector<int> up_indices, std::vector<int> down_indices);
@@ -190,7 +184,7 @@ private:
     std::string momentum_;
 };
 
-// 6. Импульсы (I)
+// 6. Momentums (I)
 class Momentum : public Component {
 public:
     Momentum(char letter, std::string momentum_val, int power);
@@ -206,7 +200,7 @@ private:
     int power_;
 };
 
-// 7. Дельта-функции (d)
+// 7. Delta-functions (d)
 class DeltaFunction : public Component {
 public:
     DeltaFunction(char letter, std::string momentum, int point1, int point2);
@@ -223,20 +217,61 @@ private:
     int point2_;
 };
 
-// 8. Сложные константы (<K1>/<K2>)
+
+
+enum class MathTokenType {
+    Operator,  // Для +, -, *, /, (, )
+    Component  // Для Momentum, Constant и т.д.
+};
+
+struct MathToken {
+    MathTokenType type;
+    char op_symbol{'\0'};
+    std::unique_ptr<Component> component{nullptr};
+
+    // Конструктор для оператора
+    explicit MathToken(char op) : type(MathTokenType::Operator), op_symbol(op) {}
+
+    // Конструктор для компоненты
+    explicit MathToken(std::unique_ptr<Component> comp) 
+        : type(MathTokenType::Component), component(std::move(comp)) {}
+
+    // Обязательный конструктор копирования (из-за unique_ptr)
+    MathToken(const MathToken& other) : type(other.type), op_symbol(other.op_symbol) {
+        if (other.component) {
+            component = other.component->clone();
+        }
+    }
+    
+    MathToken(MathToken&&) noexcept = default;
+    MathToken& operator=(MathToken&&) noexcept = default;
+};
+
+
+// 8. Constants that contain other constants and Momentums (<K1+I1-K2>/<K2>)
 class ComplexConstant : public Component {
 public:
-    ComplexConstant(std::string numerator, std::optional<std::string> denominator);
+    // Используем плоские списки токенов
+    ComplexConstant(std::vector<MathToken> numerator, 
+                    std::optional<std::vector<MathToken>> denominator = std::nullopt);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
+    // --- Интерфейс для экспорта данных ---
+    [[nodiscard]] const std::vector<MathToken>& get_numerator() const noexcept;
+    
+    [[nodiscard]] bool has_denominator() const noexcept;
+    [[nodiscard]] const std::vector<MathToken>& get_denominator() const; 
+
 private:
-    std::string numerator_;
-    std::optional<std::string> denominator_;
+    std::vector<MathToken> numerator_;
+    std::optional<std::vector<MathToken>> denominator_;
 };
+
+
 
 // 9. Числовые константы и дроби (например, 1/128, 1/2, -1)
 class NumericConstant : public Component {
@@ -259,9 +294,8 @@ private:
     int denominator_;
 };
 
-// ============================================================================
-// ВЫСШИЕ СТРУКТУРЫ
-// ============================================================================
+
+// Higher Structures
 
 struct Propagator {
     Expression fields;

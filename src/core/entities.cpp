@@ -457,8 +457,8 @@ bool ReservedConstant::is_structurally_equal(const Component& other) const {
 // 6. MOMENTUM
 // ============================================================================
 Momentum::Momentum(char letter, int momentum_val, int power)
-    : letter_(letter), momentum_val_(momentum_val), power_(power), 
-      momentum_factors_(factorize_momentum(momentum_val)) {}
+    : letter_(letter), momentum_val_(momentum_val), 
+      momentum_factors_(factorize_momentum(momentum_val)), power_(power) {}
 
 ComponentType Momentum::get_type() const noexcept { return ComponentType::Momentum; }
 

@@ -2,11 +2,14 @@
 add_executable(run_tests 
     test_main.cpp 
     ${CMAKE_SOURCE_DIR}/src/core/entities.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/lexer.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/theory_parser.cpp
 )
 
 # Указываем, где искать entities.h
 target_include_directories(run_tests PRIVATE 
     ${CMAKE_SOURCE_DIR}/src/core
+    ${CMAKE_SOURCE_DIR}/src/io
 )
 
 # Смягченные флаги: проверяем код на адекватность, но без фанатизма (-Werror убрали)

@@ -1,5 +1,6 @@
 set(DG_SOURCES
     api/generator.cpp
+    core/dictionaries.cpp   # <--- ДОБАВИТЬ СЮДА
     core/entities.cpp
     io/lexer.cpp
     io/theory_parser.cpp

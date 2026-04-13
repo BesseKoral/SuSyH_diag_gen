@@ -102,6 +102,10 @@ public:
     [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
     [[nodiscard]] bool is_momentum_incoming() const noexcept;
 
+    [[nodiscard]] int get_number() const noexcept { return number_; }
+    [[nodiscard]] unsigned int get_point() const noexcept { return point_; }
+    [[nodiscard]] unsigned int get_gauge_index() const noexcept { return gauge_index_; }
+
 private:
     std::string letter_;
     int number_;
@@ -152,6 +156,10 @@ public:
     void add_conjugation(char type);
     void remove_conjugation(char type) noexcept;
     void clear_conjugations() noexcept;
+    [[nodiscard]] const std::string& get_letter() const noexcept { return letter_; }
+[[nodiscard]] unsigned int get_point() const noexcept { return point_; }
+[[nodiscard]] std::optional<int> get_spinor_down() const noexcept { return spinor_index_down_; }
+[[nodiscard]] std::optional<int> get_spinor_up() const noexcept { return spinor_index_up_; }
 
 private:
     std::string letter_;
@@ -172,6 +180,9 @@ public:
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
+    [[nodiscard]] char get_letter() const noexcept { return letter_; }
+[[nodiscard]] int get_power() const noexcept { return power_; }
+
 private:
     char letter_;
     int power_;
@@ -186,6 +197,10 @@ public:
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
+
+[[nodiscard]] char get_letter() const noexcept { return letter_; }
+[[nodiscard]] const std::vector<int>& get_up_indices() const noexcept { return up_indices_; }
+[[nodiscard]] const std::vector<int>& get_down_indices() const noexcept { return down_indices_; }
 
 private:
     char letter_;
@@ -205,6 +220,9 @@ public:
 
     [[nodiscard]] int get_momentum_value() const noexcept;
     [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
+
+[[nodiscard]] char get_letter() const noexcept { return letter_; }
+[[nodiscard]] unsigned int get_number() const noexcept { return number_; }
 
 private:
     char letter_;
@@ -227,6 +245,8 @@ public:
     [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
     [[nodiscard]] int get_power() const noexcept;
 
+    [[nodiscard]] char get_letter() const noexcept { return letter_; }
+
 private:
     char letter_;
     int momentum_val_;
@@ -246,6 +266,10 @@ public:
 
     [[nodiscard]] int get_momentum_value() const noexcept;
     [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
+
+    [[nodiscard]] char get_letter() const noexcept { return letter_; }
+[[nodiscard]] unsigned int get_point1() const noexcept { return point1_; }
+[[nodiscard]] unsigned int get_point2() const noexcept { return point2_; }
 
 private:
     char letter_;

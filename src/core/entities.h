@@ -5,6 +5,7 @@
 #include <string>
 #include <optional>
 #include <algorithm>
+#include <stdexcept>
 
 namespace dg::core {
 
@@ -56,6 +57,7 @@ public:
     [[nodiscard]] bool has_operators() const noexcept { return has_type(ComponentType::Operator); }
 
     [[nodiscard]] Expression clone_without_operators() const;
+    [[nodiscard]] Expression extract_bare_fields() const;
 
     [[nodiscard]] std::vector<const Component*> get_components_of_type(ComponentType type) const;
     void get_components_of_type(ComponentType type, std::vector<const Component*>& out_components) const;
@@ -64,10 +66,29 @@ private:
     std::vector<std::unique_ptr<Component>> components_;
 };
 
+// Словарь свойств частиц (СУСИ)
+struct ParticleDictionary {
+    static bool is_grassmann_odd(const std::string& letter) {
+        if (letter == "C" || letter == "Jc") return true;
+        if (letter == "F" || letter == "j" || letter == "V" || letter == "J") return false;
+        throw std::invalid_argument("Unknown particle letter: " + letter);
+    }
+
+    static bool is_source(const std::string& letter) {
+        return letter == "j" || letter == "J" || letter == "Jc";
+    }
+};
+
 class Field : public Component {
 public:
-    Field(std::string letter, int number, std::vector<char> conjugations, int point, 
-          int gauge_index, std::string momentum, bool is_fermionic);
+    // letter — обязательный аргумент, остальное опционально
+    explicit Field(std::string letter, 
+                   int number = 0, 
+                   std::vector<char> conjugations = {}, 
+                   int point = 0, // Принимаем int для защиты от неявного каста
+                   int gauge_index = 0, 
+                   int momentum_val = 0,
+                   std::optional<int> qgraf_id = std::nullopt);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -86,19 +107,31 @@ public:
     void clear_conjugations() noexcept;
 
     void convert_to_source() noexcept;
-    [[nodiscard]] bool is_source() const noexcept; // Понадобится при сравнении полей
+    [[nodiscard]] bool is_source() const noexcept;
+
+    // Новые интерфейсы для работы с физическим импульсом
+    [[nodiscard]] int get_momentum_value() const noexcept;
+    [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
+    [[nodiscard]] bool is_momentum_incoming() const noexcept;
 
 private:
     std::string letter_;
     int number_;
     std::vector<char> conjugations_;
-    int point_;
-    int gauge_index_;
-    std::string momentum_;
     
-    bool is_source_{false};
-    bool is_fermionic_; 
-    std::optional<int> qgraf_id_{std::nullopt}; 
+    // Храним строго как unsigned
+    unsigned int point_;
+    unsigned int gauge_index_;
+    
+    // Импульс как математический объект
+    int momentum_val_;
+    std::vector<int> momentum_factors_;
+    
+    // Вычисляемые физические свойства
+    bool is_source_;
+    bool is_grassmann_odd_; 
+    
+    std::optional<int> qgraf_id_; 
 };
 
 // 2. Operators, that act on Fields (D)

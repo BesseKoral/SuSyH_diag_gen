@@ -3,6 +3,10 @@
 #include <stdexcept>
 #include <tuple>     // Для удобного сравнения полей
 #include <algorithm> // Для std::find
+#include <cmath>     // Для std::abs
+#include <cstdlib>   // Для std::abor
+
+
 
 namespace dg::core {
 
@@ -29,6 +33,7 @@ namespace {
 // ============================================================================
 // EXPRESSION
 // ============================================================================
+
 Expression::Expression(const Expression& other) {
     components_.reserve(other.components_.size());
     for (const auto& comp : other.components_) {
@@ -65,15 +70,38 @@ bool Expression::has_type(ComponentType type) const noexcept {
 
 Expression Expression::clone_without_operators() const {
     Expression result;
-    for (const auto& comp : components_) {
-        if (comp->get_type() == ComponentType::Operator) {
-            // "Снимаем" оператор и клонируем только его аргумент (поле)
-            const auto* op = static_cast<const Operator*>(comp.get());
-            result.add_component(op->get_argument()->clone());
-        } else {
-            result.add_component(comp->clone());
+    for (const auto& comp : components_){
+
+        const Component* current = comp.get();
+
+        while(current->get_type() == ComponentType::Operator){
+            const auto* op = static_cast<const Operator*>(current);
+            current = op->get_argument();
+        }
+
+        result.add_component(current->clone());
+    }
+    return result;
+}
+
+
+Expression Expression::extract_bare_fields() const{
+    Expression result;
+
+    for(const auto& comp: components_){
+
+        const Component* current = comp.get();
+
+        while(current->get_type() == ComponentType::Operator){
+            const auto* op = static_cast<const Operator*>(current);
+            current = op->get_argument();
+        }
+
+        if(current->get_type() == ComponentType::Field){
+            result.add_component(current->clone());
         }
     }
+
     return result;
 }
 
@@ -117,30 +145,68 @@ bool Expression::is_structurally_equal(const Expression& other) const {
     return true;
 }
 
+
 // ============================================================================
 // 1. FIELD
 // ============================================================================
-Field::Field(std::string letter, int number, std::vector<char> conjugations, int point, 
-             int gauge_index, std::string momentum, bool is_fermionic)
-    : letter_(letter), number_(number), conjugations_(std::move(conjugations)),
-      point_(point), gauge_index_(gauge_index), momentum_(std::move(momentum)),
-      is_source_(false), is_fermionic_(is_fermionic), qgraf_id_(std::nullopt) {}
 
-ComponentType Field::get_type() const noexcept { return ComponentType::Field; }
+Field::Field(std::string letter, int number, std::vector<char> conjugations, 
+             int point, int gauge_index, int momentum_val, std::optional<int> qgraf_id)
+    : letter_(std::move(letter)), 
+      number_(number), 
+      conjugations_(std::move(conjugations)),
+      momentum_val_(momentum_val),
+      qgraf_id_(qgraf_id) 
+{
+    // 1. Жесткая защита от некорректных индексов
+    if (point < 0 || gauge_index < 0) {
+        std::abort(); 
+    }
+    point_ = static_cast<unsigned int>(point);
+    gauge_index_ = static_cast<unsigned int>(gauge_index);
+
+    // 2. Инициализация физических свойств на основе буквы
+    is_grassmann_odd_ = ParticleDictionary::is_grassmann_odd(letter_);
+    is_source_ = ParticleDictionary::is_source(letter_);
+
+    // 3. Факторизация импульса (метод пробных делений)
+    int temp = std::abs(momentum_val_);
+    if (temp > 1) {
+        for (int i = 2; i * i <= temp; ++i) {
+            while (temp % i == 0) {
+                momentum_factors_.push_back(i);
+                temp /= i;
+            }
+        }
+        if (temp > 1) {
+            momentum_factors_.push_back(temp);
+        }
+    }
+}
+
+ComponentType Field::get_type() const noexcept { 
+    return ComponentType::Field; 
+}
 
 std::unique_ptr<Component> Field::clone() const {
     return std::make_unique<Field>(*this);
 }
 
 bool Field::is_grassmann_odd() const noexcept {
-    return is_fermionic_; // Теперь логика чистая, опирается на флаг из конструктора
+    return is_grassmann_odd_;
 }
 
-const std::string& Field::get_letter() const noexcept { return letter_; }
+const std::string& Field::get_letter() const noexcept { 
+    return letter_; 
+}
 
-void Field::set_qgraf_id(int id) noexcept { qgraf_id_ = id; }
+void Field::set_qgraf_id(int id) noexcept { 
+    qgraf_id_ = id; 
+}
 
-std::optional<int> Field::get_qgraf_id() const noexcept { return qgraf_id_; }
+std::optional<int> Field::get_qgraf_id() const noexcept { 
+    return qgraf_id_; 
+}
 
 bool Field::has_conjugation(char type) const noexcept {
     return std::find(conjugations_.begin(), conjugations_.end(), type) != conjugations_.end();
@@ -170,24 +236,46 @@ void Field::clear_conjugations() noexcept {
 void Field::convert_to_source() noexcept {
     if (letter_ == "F") letter_ = "j";
     else if (letter_ == "V") letter_ = "J";
-    else if (letter_ == "C") letter_ = "Jc"; // ДОБАВЛЕНО: духи Фаддеева-Попова
-    // Можно добавить 'U' -> 'u' и т.д., в зависимости от спецификации
+    else if (letter_ == "C") letter_ = "Jc"; 
+    
     is_source_ = true;
+    
+    // Обновляем свойства на случай, если логика словаря расширится
+    is_grassmann_odd_ = ParticleDictionary::is_grassmann_odd(letter_);
 }
 
-bool Field::is_source() const noexcept { return is_source_; }
+bool Field::is_source() const noexcept { 
+    return is_source_; 
+}
+
+// Новые геттеры импульса
+int Field::get_momentum_value() const noexcept { 
+    return momentum_val_; 
+}
+
+const std::vector<int>& Field::get_momentum_factors() const noexcept { 
+    return momentum_factors_; 
+}
+
+bool Field::is_momentum_incoming() const noexcept { 
+    return momentum_val_ < 0; 
+}
 
 bool Field::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Field) return false;
     const auto& o = static_cast<const Field&>(other);
-    // Добавили сравнение qgraf_id_
-    return letter_ == o.letter_ && number_ == o.number_ &&
-           conjugations_ == o.conjugations_ && point_ == o.point_ &&
-           gauge_index_ == o.gauge_index_ && momentum_ == o.momentum_ &&
-           is_source_ == o.is_source_ && qgraf_id_ == o.qgraf_id_ &&
-           is_fermionic_ == o.is_fermionic_;
+    
+    // Сравниваем обновленные поля
+    return letter_ == o.letter_ && 
+           number_ == o.number_ &&
+           conjugations_ == o.conjugations_ && 
+           point_ == o.point_ &&
+           gauge_index_ == o.gauge_index_ && 
+           momentum_val_ == o.momentum_val_ && 
+           is_source_ == o.is_source_ && 
+           qgraf_id_ == o.qgraf_id_ &&
+           is_grassmann_odd_ == o.is_grassmann_odd_;
 }
-
 
 
 // ============================================================================

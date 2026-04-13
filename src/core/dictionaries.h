@@ -28,7 +28,7 @@ struct OperatorTraits {
     [[nodiscard]] static bool is_known(std::string_view letter) noexcept;
     
     // Специфичные свойства (например, D имеет спинорные индексы, а другие гипотетические операторы могут их не иметь)
-    [[nodiscard]] static bool takes_spinor_indices(char letter) noexcept;
+    [[nodiscard]] static bool supports_spinor_indices(char letter) noexcept;
 };
 
 // ============================================================================

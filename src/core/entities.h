@@ -6,6 +6,7 @@
 #include <optional>
 #include <algorithm>
 #include <stdexcept>
+#include "dictionaries.h"
 
 namespace dg::core {
 
@@ -66,19 +67,6 @@ private:
     std::vector<std::unique_ptr<Component>> components_;
 };
 
-// Словарь свойств частиц (СУСИ)
-struct ParticleDictionary {
-    static bool is_grassmann_odd(const std::string& letter) {
-        if (letter == "C" || letter == "Jc") return true;
-        if (letter == "F" || letter == "j" || letter == "V" || letter == "J") return false;
-        throw std::invalid_argument("Unknown particle letter: " + letter);
-    }
-
-    static bool is_source(const std::string& letter) {
-        return letter == "j" || letter == "J" || letter == "Jc";
-    }
-};
-
 class Field : public Component {
 public:
     // letter — обязательный аргумент, остальное опционально
@@ -119,15 +107,12 @@ private:
     int number_;
     std::vector<char> conjugations_;
     
-    // Храним строго как unsigned
     unsigned int point_;
     unsigned int gauge_index_;
     
-    // Импульс как математический объект
     int momentum_val_;
     std::vector<int> momentum_factors_;
     
-    // Вычисляемые физические свойства
     bool is_source_;
     bool is_grassmann_odd_; 
     
@@ -137,7 +122,7 @@ private:
 // 2. Operators, that act on Fields (D)
 class Operator : public Component {
 public:
-    Operator(char letter, std::vector<char> conjugations, int point,
+    Operator(std::string letter, std::vector<char> conjugations, int point,
              std::optional<int> spinor_index_down, std::optional<int> spinor_index_up,
              std::unique_ptr<Component> argument);
 
@@ -151,8 +136,15 @@ public:
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
+    // Базовый доступ
     [[nodiscard]] const Component* get_argument() const noexcept;
-    [[nodiscard]] Component* get_argument() noexcept;
+    [[nodiscard]] Component* get_argument_mut() noexcept;
+
+    // --- Интерфейс для Processor (манипуляции с AST) ---
+    // Установить новый аргумент (старый, если был, удалится автоматически)
+    void set_argument(std::unique_ptr<Component> new_arg) noexcept;
+    // Забрать аргумент себе (внутри оператора останется nullptr)
+    [[nodiscard]] std::unique_ptr<Component> extract_argument() noexcept;
 
     // conjugation interface
     [[nodiscard]] bool has_conjugation(char type) const noexcept;
@@ -162,9 +154,9 @@ public:
     void clear_conjugations() noexcept;
 
 private:
-    char letter_;
+    std::string letter_;
     std::vector<char> conjugations_;
-    int point_;
+    unsigned int point_; // Защита от отрицательных индексов
     std::optional<int> spinor_index_down_;
     std::optional<int> spinor_index_up_;
     std::unique_ptr<Component> argument_;
@@ -204,52 +196,64 @@ private:
 // 5. Зарезервированные константы (K)
 class ReservedConstant : public Component {
 public:
-    ReservedConstant(char letter, int number, std::string momentum);
+    ReservedConstant(char letter, int number, int momentum_val);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
+    [[nodiscard]] int get_momentum_value() const noexcept;
+    [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
+
 private:
     char letter_;
-    int number_;
-    std::string momentum_;
+    unsigned int number_; // Защита от отрицательных номеров
+    int momentum_val_;
+    std::vector<int> momentum_factors_;
 };
 
 // 6. Momentums (I)
 class Momentum : public Component {
 public:
-    Momentum(char letter, std::string momentum_val, int power);
+    Momentum(char letter, int momentum_val, int power);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
+    [[nodiscard]] int get_momentum_value() const noexcept;
+    [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
+    [[nodiscard]] int get_power() const noexcept;
+
 private:
     char letter_;
-    std::string momentum_val_;
+    int momentum_val_;
+    std::vector<int> momentum_factors_;
     int power_;
 };
 
 // 7. Delta-functions (d)
 class DeltaFunction : public Component {
 public:
-    DeltaFunction(char letter, std::string momentum, int point1, int point2);
+    DeltaFunction(char letter, int momentum_val, int point1, int point2);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
+    [[nodiscard]] int get_momentum_value() const noexcept;
+    [[nodiscard]] const std::vector<int>& get_momentum_factors() const noexcept;
+
 private:
     char letter_;
-    std::string momentum_;
-    int point1_;
-    int point2_;
+    int momentum_val_;
+    std::vector<int> momentum_factors_;
+    unsigned int point1_; // Защита от отрицательных точек
+    unsigned int point2_;
 };
-
 
 
 enum class MathTokenType {

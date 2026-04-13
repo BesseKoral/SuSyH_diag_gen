@@ -28,6 +28,23 @@ namespace {
         }
         return true;
     }
+
+    std::vector<int> factorize_momentum(int momentum_val) {
+        std::vector<int> factors;
+        int temp = std::abs(momentum_val);
+        if (temp > 1) {
+            for (int i = 2; i * i <= temp; ++i) {
+                while (temp % i == 0) {
+                    factors.push_back(i);
+                    temp /= i;
+                }
+            }
+            if (temp > 1) {
+                factors.push_back(temp);
+            }
+        }
+        return factors;
+    }
 }
 
 // ============================================================================
@@ -158,18 +175,15 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
       momentum_val_(momentum_val),
       qgraf_id_(qgraf_id) 
 {
-    // 1. Жесткая защита от некорректных индексов
     if (point < 0 || gauge_index < 0) {
         std::abort(); 
     }
     point_ = static_cast<unsigned int>(point);
     gauge_index_ = static_cast<unsigned int>(gauge_index);
 
-    // 2. Инициализация физических свойств на основе буквы
-    is_grassmann_odd_ = ParticleDictionary::is_grassmann_odd(letter_);
-    is_source_ = ParticleDictionary::is_source(letter_);
+    is_grassmann_odd_ = dict::ParticleTraits::is_grassmann_odd(letter_);
+    is_source_ = dict::ParticleTraits::is_source(letter_);
 
-    // 3. Факторизация импульса (метод пробных делений)
     int temp = std::abs(momentum_val_);
     if (temp > 1) {
         for (int i = 2; i * i <= temp; ++i) {
@@ -234,14 +248,10 @@ void Field::clear_conjugations() noexcept {
 }
 
 void Field::convert_to_source() noexcept {
-    if (letter_ == "F") letter_ = "j";
-    else if (letter_ == "V") letter_ = "J";
-    else if (letter_ == "C") letter_ = "Jc"; 
-    
-    is_source_ = true;
-    
-    // Обновляем свойства на случай, если логика словаря расширится
-    is_grassmann_odd_ = ParticleDictionary::is_grassmann_odd(letter_);
+    if (auto source_eq = dict::ParticleTraits::get_source_equivalent(letter_)) {
+        letter_ = *source_eq; 
+        is_source_ = true;
+    }
 }
 
 bool Field::is_source() const noexcept { 
@@ -281,12 +291,19 @@ bool Field::is_structurally_equal(const Component& other) const {
 // ============================================================================
 // 2. OPERATOR
 // ============================================================================
-Operator::Operator(char letter, std::vector<char> conjugations, int point,
+Operator::Operator(std::string letter, std::vector<char> conjugations, int point,
                    std::optional<int> spinor_index_down, std::optional<int> spinor_index_up,
                    std::unique_ptr<Component> argument)
-    : letter_(letter), conjugations_(std::move(conjugations)), point_(point),
+    : letter_(std::move(letter)), conjugations_(std::move(conjugations)),
       spinor_index_down_(spinor_index_down), spinor_index_up_(spinor_index_up),
-      argument_(std::move(argument)) {}
+      argument_(std::move(argument)) 
+{
+    // Защита от некорректных точек (как в Field)
+    if (point < 0) {
+        std::abort(); 
+    }
+    point_ = static_cast<unsigned int>(point);
+}
 
 Operator::Operator(const Operator& other)
     : Component(other), letter_(other.letter_), conjugations_(other.conjugations_),
@@ -314,15 +331,26 @@ std::unique_ptr<Component> Operator::clone() const {
 }
 
 bool Operator::is_grassmann_odd() const noexcept {
-    return argument_ ? argument_->is_grassmann_odd() : false;
+    bool arg_odd = argument_ ? argument_->is_grassmann_odd() : false;
+    
+    // Если есть хотя бы один спинорный индекс, это одинарный D (меняет четность).
+    // Если индексов нет - это D^2 (не меняет четность).
+    bool is_single_operator = spinor_index_down_.has_value() || spinor_index_up_.has_value();
+    
+    // XOR логика:
+    return is_single_operator != arg_odd; 
 }
 
-const Component* Operator::get_argument() const noexcept {
-    return argument_.get();
+const Component* Operator::get_argument() const noexcept { return argument_.get(); }
+Component* Operator::get_argument_mut() noexcept { return argument_.get(); }
+
+void Operator::set_argument(std::unique_ptr<Component> new_arg) noexcept {
+    argument_ = std::move(new_arg);
 }
 
-Component* Operator::get_argument() noexcept {
-    return argument_.get();
+std::unique_ptr<Component> Operator::extract_argument() noexcept {
+    // std::move для unique_ptr передает владение наружу, обнуляя внутренний указатель
+    return std::move(argument_);
 }
 
 bool Operator::has_conjugation(char type) const noexcept {
@@ -346,16 +374,18 @@ bool Operator::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Operator) return false;
     const auto& o = static_cast<const Operator&>(other);
     
-    bool args_equal = false;
-    if (argument_ && o.argument_) {
-        args_equal = argument_->is_structurally_equal(*o.argument_);
-    } else if (!argument_ && !o.argument_) {
-        args_equal = true;
-    }
+    // Элегантное сравнение аргументов: если оба есть - сравниваем структурно.
+    // Если обоих нет - они равны. Если есть только один - не равны.
+    bool args_equal = (argument_ && o.argument_) 
+                      ? argument_->is_structurally_equal(*o.argument_) 
+                      : (!argument_ && !o.argument_);
 
-    return letter_ == o.letter_ && conjugations_ == o.conjugations_ &&
-           point_ == o.point_ && spinor_index_down_ == o.spinor_index_down_ &&
-           spinor_index_up_ == o.spinor_index_up_ && args_equal;
+    return letter_ == o.letter_ && 
+           conjugations_ == o.conjugations_ &&
+           point_ == o.point_ && 
+           spinor_index_down_ == o.spinor_index_down_ &&
+           spinor_index_up_ == o.spinor_index_up_ && 
+           args_equal;
 }
 
 // ============================================================================
@@ -396,12 +426,15 @@ bool Generator::is_structurally_equal(const Component& other) const {
     const auto& o = static_cast<const Generator&>(other);
     return letter_ == o.letter_ && up_indices_ == o.up_indices_ && down_indices_ == o.down_indices_;
 }
-
 // ============================================================================
 // 5. RESERVED CONSTANT
 // ============================================================================
-ReservedConstant::ReservedConstant(char letter, int number, std::string momentum)
-    : letter_(letter), number_(number), momentum_(std::move(momentum)) {}
+ReservedConstant::ReservedConstant(char letter, int number, int momentum_val)
+    : letter_(letter), momentum_val_(momentum_val), momentum_factors_(factorize_momentum(momentum_val)) 
+{
+    if (number < 0) std::abort();
+    number_ = static_cast<unsigned int>(number);
+}
 
 ComponentType ReservedConstant::get_type() const noexcept { return ComponentType::ReservedConstant; }
 
@@ -411,17 +444,21 @@ std::unique_ptr<Component> ReservedConstant::clone() const {
 
 bool ReservedConstant::is_grassmann_odd() const noexcept { return false; }
 
+int ReservedConstant::get_momentum_value() const noexcept { return momentum_val_; }
+const std::vector<int>& ReservedConstant::get_momentum_factors() const noexcept { return momentum_factors_; }
+
 bool ReservedConstant::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::ReservedConstant) return false;
     const auto& o = static_cast<const ReservedConstant&>(other);
-    return letter_ == o.letter_ && number_ == o.number_ && momentum_ == o.momentum_;
+    return letter_ == o.letter_ && number_ == o.number_ && momentum_val_ == o.momentum_val_;
 }
 
 // ============================================================================
 // 6. MOMENTUM
 // ============================================================================
-Momentum::Momentum(char letter, std::string momentum_val, int power)
-    : letter_(letter), momentum_val_(std::move(momentum_val)), power_(power) {}
+Momentum::Momentum(char letter, int momentum_val, int power)
+    : letter_(letter), momentum_val_(momentum_val), power_(power), 
+      momentum_factors_(factorize_momentum(momentum_val)) {}
 
 ComponentType Momentum::get_type() const noexcept { return ComponentType::Momentum; }
 
@@ -430,6 +467,10 @@ std::unique_ptr<Component> Momentum::clone() const {
 }
 
 bool Momentum::is_grassmann_odd() const noexcept { return false; }
+
+int Momentum::get_momentum_value() const noexcept { return momentum_val_; }
+const std::vector<int>& Momentum::get_momentum_factors() const noexcept { return momentum_factors_; }
+int Momentum::get_power() const noexcept { return power_; }
 
 bool Momentum::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Momentum) return false;
@@ -440,8 +481,13 @@ bool Momentum::is_structurally_equal(const Component& other) const {
 // ============================================================================
 // 7. DELTA FUNCTION
 // ============================================================================
-DeltaFunction::DeltaFunction(char letter, std::string momentum, int point1, int point2)
-    : letter_(letter), momentum_(std::move(momentum)), point1_(point1), point2_(point2) {}
+DeltaFunction::DeltaFunction(char letter, int momentum_val, int point1, int point2)
+    : letter_(letter), momentum_val_(momentum_val), momentum_factors_(factorize_momentum(momentum_val)) 
+{
+    if (point1 < 0 || point2 < 0) std::abort();
+    point1_ = static_cast<unsigned int>(point1);
+    point2_ = static_cast<unsigned int>(point2);
+}
 
 ComponentType DeltaFunction::get_type() const noexcept { return ComponentType::DeltaFunction; }
 
@@ -451,10 +497,16 @@ std::unique_ptr<Component> DeltaFunction::clone() const {
 
 bool DeltaFunction::is_grassmann_odd() const noexcept { return false; }
 
+int DeltaFunction::get_momentum_value() const noexcept { return momentum_val_; }
+const std::vector<int>& DeltaFunction::get_momentum_factors() const noexcept { return momentum_factors_; }
+
 bool DeltaFunction::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::DeltaFunction) return false;
     const auto& o = static_cast<const DeltaFunction&>(other);
-    return letter_ == o.letter_ && momentum_ == o.momentum_ && point1_ == o.point1_ && point2_ == o.point2_;
+    // В дельта-функции порядок точек не важен с точки зрения физики: d(x1-x2) = d(x2-x1),
+    // но если нужна строгая синтаксическая проверка, оставляем жесткое сравнение:
+    return letter_ == o.letter_ && momentum_val_ == o.momentum_val_ && 
+           point1_ == o.point1_ && point2_ == o.point2_;
 }
 
 // ============================================================================

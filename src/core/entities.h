@@ -191,19 +191,22 @@ private:
 // 4. Generators (y, T, f)
 class Generator : public Component {
 public:
-    Generator(char letter, std::vector<int> up_indices, std::vector<int> down_indices);
+    Generator(char letter, std::vector<char> conjugations, std::vector<int> up_indices, std::vector<int> down_indices);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
-[[nodiscard]] char get_letter() const noexcept { return letter_; }
-[[nodiscard]] const std::vector<int>& get_up_indices() const noexcept { return up_indices_; }
-[[nodiscard]] const std::vector<int>& get_down_indices() const noexcept { return down_indices_; }
+    // Геттеры
+    [[nodiscard]] char get_letter() const noexcept { return letter_; }
+    [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept { return conjugations_; }
+    [[nodiscard]] const std::vector<int>& get_up_indices() const noexcept { return up_indices_; }
+    [[nodiscard]] const std::vector<int>& get_down_indices() const noexcept { return down_indices_; }
 
 private:
     char letter_;
+    std::vector<char> conjugations_; // <- ДОБАВЛЕНО
     std::vector<int> up_indices_;
     std::vector<int> down_indices_;
 };

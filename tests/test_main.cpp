@@ -27,6 +27,10 @@ std::string dump_component(const Component* comp) {
         case ComponentType::Generator: {
             auto g = static_cast<const Generator*>(comp);
             std::string res(1, g->get_letter());
+            
+            // Выводим сопряжения (наш фикс!)
+            for (char c : g->get_conjugations()) res += c; 
+            
             for (int up : g->get_up_indices()) res += "^" + std::to_string(up);
             for (int down : g->get_down_indices()) res += "_" + std::to_string(down);
             return res;

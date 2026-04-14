@@ -211,8 +211,12 @@ std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token
 std::unique_ptr<dg::core::Generator> ExpressionParser::parse_generator(const Token& id_token) {
     char letter = id_token.value[0];
     
-    // Игнорируем сопряжение, если оно по ошибке затесалось к генератору (напр. y#)
-    match(TokenType::Hash);
+    // БЫЛО: match(TokenType::Hash);
+    // СТАЛО: Собираем все сопряжения
+    std::vector<char> conjs;
+    while (lexer_.peek_token().is(TokenType::Hash)) {
+        conjs.push_back(lexer_.get_next_token().value[0]);
+    }
     
     std::vector<int> up, down;
     while (lexer_.peek_token().is(TokenType::Caret) || lexer_.peek_token().is(TokenType::Underscore)) {
@@ -223,7 +227,8 @@ std::unique_ptr<dg::core::Generator> ExpressionParser::parse_generator(const Tok
         }
     }
     
-    return std::make_unique<dg::core::Generator>(letter, up, down);
+    // Передаем conjs в конструктор
+    return std::make_unique<dg::core::Generator>(letter, conjs, up, down);
 }
 
 std::unique_ptr<dg::core::Constant> ExpressionParser::parse_constant(const Token& id_token) {

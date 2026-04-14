@@ -2,6 +2,8 @@ set(DG_SOURCES
     api/generator.cpp
     core/dictionaries.cpp
     core/entities.cpp
+    io/lexer.cpp
+    io/theory_parser.cpp
 )
 
 add_library(dg_core STATIC ${DG_SOURCES})

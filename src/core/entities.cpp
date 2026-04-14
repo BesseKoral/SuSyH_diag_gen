@@ -410,9 +410,8 @@ bool Constant::is_structurally_equal(const Component& other) const {
 // ============================================================================
 // 4. GENERATOR
 // ============================================================================
-Generator::Generator(char letter, std::vector<char> conjugations, std::vector<int> up_indices, std::vector<int> down_indices)
-    : letter_(letter), conjugations_(std::move(conjugations)), 
-      up_indices_(std::move(up_indices)), down_indices_(std::move(down_indices)) {}
+Generator::Generator(char letter, std::vector<char> conjugations, std::vector<GeneratorIndex> indices)
+    : letter_(letter), conjugations_(std::move(conjugations)), indices_(std::move(indices)) {}
 
 ComponentType Generator::get_type() const noexcept { return ComponentType::Generator; }
 
@@ -425,9 +424,8 @@ bool Generator::is_grassmann_odd() const noexcept { return false; }
 bool Generator::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Generator) return false;
     const auto& o = static_cast<const Generator&>(other);
-    // Теперь сравниваем и сопряжения тоже!
-    return letter_ == o.letter_ && conjugations_ == o.conjugations_ && 
-           up_indices_ == o.up_indices_ && down_indices_ == o.down_indices_;
+    // Векторы можно сравнивать напрямую, так как мы определили operator== для GeneratorIndex
+    return letter_ == o.letter_ && conjugations_ == o.conjugations_ && indices_ == o.indices_;
 }
 
 // ============================================================================

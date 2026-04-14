@@ -211,24 +211,25 @@ std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token
 std::unique_ptr<dg::core::Generator> ExpressionParser::parse_generator(const Token& id_token) {
     char letter = id_token.value[0];
     
-    // БЫЛО: match(TokenType::Hash);
-    // СТАЛО: Собираем все сопряжения
     std::vector<char> conjs;
     while (lexer_.peek_token().is(TokenType::Hash)) {
         conjs.push_back(lexer_.get_next_token().value[0]);
     }
     
-    std::vector<int> up, down;
+    // Единый массив индексов
+    std::vector<dg::core::GeneratorIndex> indices;
+    
     while (lexer_.peek_token().is(TokenType::Caret) || lexer_.peek_token().is(TokenType::Underscore)) {
         if (match(TokenType::Caret)) {
-            up.push_back(std::stoi(std::string(expect(TokenType::Number).value)));
+            int val = std::stoi(std::string(expect(TokenType::Number).value));
+            indices.push_back({val, true}); // true = верхний
         } else if (match(TokenType::Underscore)) {
-            down.push_back(std::stoi(std::string(expect(TokenType::Number).value)));
+            int val = std::stoi(std::string(expect(TokenType::Number).value));
+            indices.push_back({val, false}); // false = нижний
         }
     }
     
-    // Передаем conjs в конструктор
-    return std::make_unique<dg::core::Generator>(letter, conjs, up, down);
+    return std::make_unique<dg::core::Generator>(letter, conjs, indices);
 }
 
 std::unique_ptr<dg::core::Constant> ExpressionParser::parse_constant(const Token& id_token) {

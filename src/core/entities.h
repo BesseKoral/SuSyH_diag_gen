@@ -188,27 +188,37 @@ private:
     int power_;
 };
 
+struct GeneratorIndex {
+    int value;
+    bool is_up; // true для '^', false для '_'
+
+    // Оператор сравнения понадобится для is_structurally_equal
+    bool operator==(const GeneratorIndex& other) const {
+        return value == other.value && is_up == other.is_up;
+    }
+};
+
 // 4. Generators (y, T, f)
 class Generator : public Component {
 public:
-    Generator(char letter, std::vector<char> conjugations, std::vector<int> up_indices, std::vector<int> down_indices);
+    // Теперь принимаем единый вектор индексов
+    Generator(char letter, std::vector<char> conjugations, std::vector<GeneratorIndex> indices);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
     [[nodiscard]] bool is_grassmann_odd() const noexcept override;
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
-    // Геттеры
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept { return conjugations_; }
-    [[nodiscard]] const std::vector<int>& get_up_indices() const noexcept { return up_indices_; }
-    [[nodiscard]] const std::vector<int>& get_down_indices() const noexcept { return down_indices_; }
+    
+    // Новый геттер
+    [[nodiscard]] const std::vector<GeneratorIndex>& get_indices() const noexcept { return indices_; }
 
 private:
     char letter_;
-    std::vector<char> conjugations_; // <- ДОБАВЛЕНО
-    std::vector<int> up_indices_;
-    std::vector<int> down_indices_;
+    std::vector<char> conjugations_;
+    std::vector<GeneratorIndex> indices_; // <- Единый массив вместо двух
 };
 
 // 5. Зарезервированные константы (K)

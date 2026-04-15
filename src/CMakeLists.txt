@@ -4,6 +4,7 @@ set(DG_SOURCES
     core/entities.cpp
     io/lexer.cpp
     io/theory_parser.cpp
+    io/qgraf_parser.cpp
     adapter/qgraf_runner.cpp
 )
 

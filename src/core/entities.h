@@ -105,6 +105,8 @@ public:
     [[nodiscard]] int get_number() const noexcept { return number_; }
     [[nodiscard]] unsigned int get_point() const noexcept { return point_; }
     [[nodiscard]] unsigned int get_gauge_index() const noexcept { return gauge_index_; }
+    void set_point(unsigned int p) noexcept { point_ = p; }
+    void set_gauge_index(unsigned int gi) noexcept { gauge_index_ = gi; }
 
 private:
     std::string letter_;
@@ -157,9 +159,10 @@ public:
     void remove_conjugation(char type) noexcept;
     void clear_conjugations() noexcept;
     [[nodiscard]] const std::string& get_letter() const noexcept { return letter_; }
-[[nodiscard]] unsigned int get_point() const noexcept { return point_; }
-[[nodiscard]] std::optional<int> get_spinor_down() const noexcept { return spinor_index_down_; }
-[[nodiscard]] std::optional<int> get_spinor_up() const noexcept { return spinor_index_up_; }
+    [[nodiscard]] unsigned int get_point() const noexcept { return point_; }
+    void set_point(unsigned int p) noexcept { point_ = p; }
+    [[nodiscard]] std::optional<int> get_spinor_down() const noexcept { return spinor_index_down_; }
+    [[nodiscard]] std::optional<int> get_spinor_up() const noexcept { return spinor_index_up_; }
 
 private:
     std::string letter_;
@@ -214,6 +217,7 @@ public:
     
     // Новый геттер
     [[nodiscard]] const std::vector<GeneratorIndex>& get_indices() const noexcept { return indices_; }
+    std::vector<GeneratorIndex>& get_indices_mut() noexcept { return indices_; }
 
 private:
     char letter_;

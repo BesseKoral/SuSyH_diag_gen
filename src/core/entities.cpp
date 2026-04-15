@@ -162,6 +162,66 @@ bool Expression::is_structurally_equal(const Expression& other) const {
     return true;
 }
 
+bool Expression::is_topologically_equal(const Expression& other) const {
+    // 1. Извлекаем только "голые" поля из обоих выражений
+    // Это автоматически отбросит константы, генераторы, импульсы 
+    // и "снимет" операторы D, оставив только суть (Field)
+    Expression bare_this = this->extract_bare_fields();
+    Expression bare_other = other.extract_bare_fields();
+
+    const auto& fields1 = bare_this.get_components();
+    const auto& fields2 = bare_other.get_components();
+
+    // Если количество полей не совпадает, это точно разные вершины
+    if (fields1.size() != fields2.size()) return false;
+    
+    // 2. Независимое от порядка сравнение (только для полей)
+    std::vector<bool> matched(fields2.size(), false);
+    for (const auto& f1 : fields1) {
+        bool found = false;
+        for (size_t i = 0; i < fields2.size(); ++i) {
+            // Здесь вызовется Field::is_topologically_equal,
+            // который сравнит только letter_ и conjugations_
+            if (!matched[i] && f1->is_topologically_equal(*fields2[i])) {
+                matched[i] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+void Expression::shift_indices(int point_shift, int gauge_shift) noexcept {
+    for (auto& comp : components_) {
+        comp->shift_indices(point_shift, gauge_shift);
+    }
+}
+
+int Expression::get_max_gauge_index() const noexcept {
+    int max_idx = 0;
+    for (const auto& comp : components_) {
+        max_idx = std::max(max_idx, comp->get_max_gauge_index());
+    }
+    return max_idx;
+}
+
+std::vector<Field*> Expression::get_all_fields_mut() noexcept {
+    std::vector<Field*> fields;
+    for (auto& comp : components_) {
+        Component* curr = comp.get();
+        // Спускаемся внутрь операторов (итеративно, без рекурсии!)
+        while (curr && curr->get_type() == ComponentType::Operator) {
+            curr = static_cast<Operator*>(curr)->get_argument_mut();
+        }
+        // Если дошли до поля - берем его
+        if (curr && curr->get_type() == ComponentType::Field) {
+            fields.push_back(static_cast<Field*>(curr));
+        }
+    }
+    return fields;
+}
 
 // ============================================================================
 // 1. FIELD
@@ -287,6 +347,22 @@ bool Field::is_structurally_equal(const Component& other) const {
            is_grassmann_odd_ == o.is_grassmann_odd_;
 }
 
+bool Field::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Field) return false;
+    const auto& o = static_cast<const Field&>(other);
+    // Для топологии важны ТОЛЬКО буква и сопряжения. Индексы, точки и импульсы игнорируем!
+    return letter_ == o.letter_ && conjugations_ == o.conjugations_;
+}
+
+void Field::shift_indices(int point_shift, int gauge_shift) noexcept {
+    point_ += static_cast<unsigned int>(point_shift);
+    gauge_index_ += static_cast<unsigned int>(gauge_shift);
+}
+
+int Field::get_max_gauge_index() const noexcept {
+    return static_cast<int>(gauge_index_);
+}
+
 
 // ============================================================================
 // 2. OPERATOR
@@ -388,6 +464,29 @@ bool Operator::is_structurally_equal(const Component& other) const {
            args_equal;
 }
 
+bool Operator::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Operator) return false;
+    const auto& o = static_cast<const Operator&>(other);
+    
+    bool args_equal = (argument_ && o.argument_) 
+                      ? argument_->is_topologically_equal(*o.argument_) 
+                      : (!argument_ && !o.argument_);
+
+    // Опять же, спинорные индексы и точки игнорируем
+    return letter_ == o.letter_ && conjugations_ == o.conjugations_ && args_equal;
+}
+
+void Operator::shift_indices(int point_shift, int gauge_shift) noexcept {
+    point_ += static_cast<unsigned int>(point_shift);
+    if (argument_) {
+        argument_->shift_indices(point_shift, gauge_shift);
+    }
+}
+
+int Operator::get_max_gauge_index() const noexcept {
+    return argument_ ? argument_->get_max_gauge_index() : 0;
+}
+
 // ============================================================================
 // 3. CONSTANT
 // ============================================================================
@@ -405,6 +504,18 @@ bool Constant::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Constant) return false;
     const auto& o = static_cast<const Constant&>(other);
     return letter_ == o.letter_ && power_ == o.power_;
+}
+
+bool Constant::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Constant) return false;
+    const auto& o = static_cast<const Constant&>(other);
+    return letter_ == o.letter_;
+}
+void Constant::shift_indices(int point_shift, int gauge_shift) noexcept {
+    // Ничего не делаем
+}
+int Constant::get_max_gauge_index() const noexcept {
+    return 0;
 }
 
 // ============================================================================
@@ -426,6 +537,28 @@ bool Generator::is_structurally_equal(const Component& other) const {
     const auto& o = static_cast<const Generator&>(other);
     // Векторы можно сравнивать напрямую, так как мы определили operator== для GeneratorIndex
     return letter_ == o.letter_ && conjugations_ == o.conjugations_ && indices_ == o.indices_;
+}
+
+bool Generator::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Generator) return false;
+    const auto& o = static_cast<const Generator&>(other);
+    // Индексы игнорируем!
+    return letter_ == o.letter_ && conjugations_ == o.conjugations_;
+}
+
+void Generator::shift_indices(int point_shift, int gauge_shift) noexcept {
+    (void)point_shift; // Генераторы не имеют точек
+    for (auto& idx : indices_) {
+        idx.value += gauge_shift;
+    }
+}
+
+int Generator::get_max_gauge_index() const noexcept {
+    int max_idx = 0;
+    for (const auto& idx : indices_) {
+        max_idx = std::max(max_idx, idx.value);
+    }
+    return max_idx;
 }
 
 // ============================================================================
@@ -455,6 +588,18 @@ bool ReservedConstant::is_structurally_equal(const Component& other) const {
     return letter_ == o.letter_ && number_ == o.number_ && momentum_val_ == o.momentum_val_;
 }
 
+bool ReservedConstant::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::ReservedConstant) return false;
+    const auto& o = static_cast<const ReservedConstant&>(other);
+    return letter_ == o.letter_;
+}
+void ReservedConstant::shift_indices(int point_shift, int gauge_shift) noexcept {
+    // Ничего не делаем
+}
+int ReservedConstant::get_max_gauge_index() const noexcept {
+    return 0;
+}
+
 // ============================================================================
 // 6. MOMENTUM
 // ============================================================================
@@ -478,6 +623,19 @@ bool Momentum::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Momentum) return false;
     const auto& o = static_cast<const Momentum&>(other);
     return letter_ == o.letter_ && momentum_val_ == o.momentum_val_ && power_ == o.power_;
+}
+
+
+bool Momentum::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Momentum) return false;
+    const auto& o = static_cast<const Momentum&>(other);
+    return letter_ == o.letter_;
+}
+void Momentum::shift_indices(int point_shift, int gauge_shift) noexcept {
+    // Ничего не делаем
+}
+int Momentum::get_max_gauge_index() const noexcept {
+    return 0;
 }
 
 // ============================================================================
@@ -509,6 +667,23 @@ bool DeltaFunction::is_structurally_equal(const Component& other) const {
     // но если нужна строгая синтаксическая проверка, оставляем жесткое сравнение:
     return letter_ == o.letter_ && momentum_val_ == o.momentum_val_ && 
            point1_ == o.point1_ && point2_ == o.point2_;
+}
+
+bool DeltaFunction::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::DeltaFunction) return false;
+    const auto& o = static_cast<const DeltaFunction&>(other);
+    // Точки и импульсы игнорируем
+    return letter_ == o.letter_;
+}
+
+void DeltaFunction::shift_indices(int point_shift, int gauge_shift) noexcept {
+    (void)gauge_shift; // У дельта-функций нет калибровочных индексов
+    point1_ += static_cast<unsigned int>(point_shift);
+    point2_ += static_cast<unsigned int>(point_shift);
+}
+
+int DeltaFunction::get_max_gauge_index() const noexcept {
+    return 0;
 }
 
 // ============================================================================
@@ -554,6 +729,18 @@ bool ComplexConstant::is_structurally_equal(const Component& other) const {
     return true;
 }
 
+bool Momentum::is_topologically_equal(const Component& other) const {
+    if (other.get_type() != ComponentType::Momentum) return false;
+    const auto& o = static_cast<const Momentum&>(other);
+    return letter_ == o.letter_;
+}
+void Momentum::shift_indices(int point_shift, int gauge_shift) noexcept {
+    // Ничего не делаем
+}
+int Momentum::get_max_gauge_index() const noexcept {
+    return 0;
+}
+
 // ============================================================================
 // 9. NUMERIC CONSTANT
 // ============================================================================
@@ -594,6 +781,17 @@ void NumericConstant::multiply_by(const NumericConstant& other) noexcept {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
     }
+}
+
+bool NumericConstant::is_topologically_equal(const Component& other) const {
+    // Топология констант не отличается от их структуры
+    return is_structurally_equal(other); 
+}
+void NumericConstant::shift_indices(int point_shift, int gauge_shift) noexcept {
+    // Ничего не делаем
+}
+int NumericConstant::get_max_gauge_index() const noexcept {
+    return 0;
 }
 
 void NumericConstant::multiply_by(int multiplier) noexcept {

@@ -1,82 +1,189 @@
 #include "qgraf_parser.h"
+
+#include <sstream>
 #include <stdexcept>
 #include <cctype>
+#include <algorithm>
 
 namespace dg::io {
 
-// Вспомогательная функция для удаления пробелов по краям строки
-static std::string_view trim(std::string_view s) {
-    auto start = s.find_first_not_of(" \t\r\n");
-    if (start == std::string_view::npos) return "";
-    auto end = s.find_last_not_of(" \t\r\n");
-    return s.substr(start, end - start + 1);
+QgrafParser::QgrafParser(std::string_view qgraf_output) 
+    : input_(qgraf_output) {}
+
+std::string_view QgrafParser::trim(std::string_view s) const noexcept {
+    auto start = std::find_if_not(s.begin(), s.end(), 
+        [](unsigned char c) { return std::isspace(c); });
+    
+    auto end = std::find_if_not(s.rbegin(), s.rend(), 
+        [](unsigned char c) { return std::isspace(c); }).base();
+        
+    return (start < end ? std::string_view(&*start, std::distance(start, end)) : std::string_view());
 }
 
-QgrafOutputParser::QgrafOutputParser(std::string_view qgraf_output) 
-    : output_(qgraf_output) {}
-
-bool QgrafOutputParser::is_end() const noexcept {
-    return pos_ >= output_.length();
-}
-
-std::string_view QgrafOutputParser::read_line() {
-    if (is_end()) return "";
-    size_t end = output_.find('\n', pos_);
-    if (end == std::string_view::npos) {
-        end = output_.length();
+bool QgrafParser::is_comment(std::string_view line) const noexcept {
+    if (line.empty()) return true;
+    if (line[0] == '#') return true;
+    
+    // Внутри блоков диаграмм Qgraf ставит одиночные звездочки как пустые разделители.
+    // Заменяем starts_with на find(...) == 0
+    if (line[0] == '*' && line.find("*vx") != 0 && line.find("*--") != 0) {
+        return true; 
     }
-    std::string_view line = output_.substr(pos_, end - pos_);
-    pos_ = end + 1; // перепрыгиваем через \n
-    return trim(line);
+    
+    return false;
 }
 
-std::vector<QgrafDiagram> QgrafOutputParser::parse() {
-    std::vector<QgrafDiagram> diagrams;
-    QgrafDiagram current_diagram;
-    bool in_diagram = false;
-    bool expecting_symmetry_factor = false;
+core::NumericConstant QgrafParser::parse_symmetry_factor(std::string_view factor_str) const {
+    size_t slash_pos = factor_str.find('/');
+    
+    try {
+        if (slash_pos == std::string_view::npos) {
+            // Целое число, например "1" или "-1"
+            return core::NumericConstant(std::stoi(std::string(factor_str)), 1);
+        } else {
+            // Дробь, например "1/2"
+            int num = std::stoi(std::string(factor_str.substr(0, slash_pos)));
+            int den = std::stoi(std::string(factor_str.substr(slash_pos + 1)));
+            return core::NumericConstant(num, den);
+        }
+    } catch (const std::exception& e) {
+        throw std::runtime_error("QgrafParser: Не удалось распарсить симметрийный коэффициент '" + 
+                                 std::string(factor_str) + "'");
+    }
+}
 
-    while (!is_end()) {
-        std::string_view line = read_line();
-        if (line.empty()) continue;
+void QgrafParser::decode_qgraf_name(std::string_view qgraf_name, 
+                                    std::string& out_letter, 
+                                    std::vector<char>& out_conjs) const {
+    out_conjs.clear();
+    
+    size_t first_us = qgraf_name.find('_');
+    if (first_us == std::string_view::npos) {
+        // Поле без сопряжений (например, "V" или "F")
+        out_letter = std::string(qgraf_name);
+        return;
+    }
 
-        // Игнорируем комментарии и одиночные звездочки (кроме тех, что начинаются на *--# или *vx)
-        if (line[0] == '#' || (line.length() == 1 && line[0] == '*')) {
-            continue;
+    // Имя до первого подчеркивания — это базовая буква (например, "F")
+    out_letter = std::string(qgraf_name.substr(0, first_us));
+    
+    // Разбираем суффиксы (например, "_conj_bar")
+    size_t pos = first_us + 1;
+    while (pos < qgraf_name.length()) {
+        size_t next_us = qgraf_name.find('_', pos);
+        std::string_view token = qgraf_name.substr(pos, next_us - pos);
+        
+        if (token == "conj") {
+            out_conjs.push_back('#');
+        } else if (token == "bar") {
+            out_conjs.push_back('|');
+        }
+        
+        if (next_us == std::string_view::npos) break;
+        pos = next_us + 1;
+    }
+}
+
+core::Expression QgrafParser::parse_vx_line(std::string_view line) const {
+    core::Expression expr;
+
+    // Ищем границы аргументов вершины *vx(...)
+    size_t start = line.find('(');
+    size_t end = line.rfind(')');
+
+    if (start == std::string_view::npos || end == std::string_view::npos || start >= end) {
+        throw std::runtime_error("QgrafParser: Некорректный синтаксис строки вершины: " + std::string(line));
+    }
+
+    std::string_view inner = line.substr(start + 1, end - start - 1); // "F_conj(2),V(1),F(-1)"
+
+    size_t pos = 0;
+    while (pos < inner.length()) {
+        size_t comma = inner.find(',', pos);
+        std::string_view field_str = trim(inner.substr(pos, comma - pos));
+
+        if (!field_str.empty()) {
+            size_t p_start = field_str.find('(');
+            size_t p_end = field_str.rfind(')');
+
+            if (p_start == std::string_view::npos || p_end == std::string_view::npos) {
+                throw std::runtime_error("QgrafParser: Ошибка разбора поля внутри *vx: " + std::string(field_str));
+            }
+
+            std::string_view q_name = trim(field_str.substr(0, p_start));
+            std::string_view id_str = trim(field_str.substr(p_start + 1, p_end - p_start - 1));
+
+            // Декодируем имя обратно в букву и сопряжения
+            std::string letter;
+            std::vector<char> conjs;
+            decode_qgraf_name(q_name, letter, conjs);
+            
+            int qgraf_id = std::stoi(std::string(id_str));
+
+            // Создаем "пустое" поле. Все неважные параметры (номера, индексы) инициализируем 0,
+            // они будут заполнены позднее на этапе сопоставления.
+            auto field = std::make_unique<core::Field>(
+                letter, 0, conjs, 0, 0, 0, qgraf_id
+            );
+            
+            expr.add_component(std::move(field));
         }
 
-        // Начало диаграммы (например: *--#[ d1:)
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+
+    return expr;
+}
+
+std::vector<QgrafVoidDiagram> QgrafParser::parse() {
+    std::vector<QgrafVoidDiagram> diagrams;
+    std::istringstream stream{std::string(input_)};
+    std::string line_str;
+
+    bool in_diagram = false;
+    bool expected_symmetry = false;
+    QgrafVoidDiagram current_diagram;
+
+    while (std::getline(stream, line_str)) {
+        std::string_view line = trim(line_str);
+
+        if (line.empty()) continue;
+
+        // Начало новой диаграммы (заменили starts_with)
         if (line.find("*--#[") == 0) {
             in_diagram = true;
-            expecting_symmetry_factor = true;
-            
-            // Вытаскиваем имя диаграммы (например, "d1")
-            size_t start_name = line.find_first_not_of(" \t", 5);
-            size_t end_name = line.find(':', start_name);
-            if (start_name != std::string_view::npos && end_name != std::string_view::npos) {
-                current_diagram.name = std::string(line.substr(start_name, end_name - start_name));
+            expected_symmetry = true;
+            current_diagram = QgrafVoidDiagram();
+
+            // Извлекаем название диаграммы (например, "d1")
+            size_t colon = line.find(':');
+            if (colon != std::string_view::npos && colon > 5) {
+                current_diagram.name = std::string(trim(line.substr(5, colon - 5)));
             }
             continue;
         }
 
-        // Конец диаграммы (например: *--#] d1:)
+        // Конец текущей диаграммы (заменили starts_with)
         if (line.find("*--#]") == 0) {
             in_diagram = false;
             diagrams.push_back(std::move(current_diagram));
-            current_diagram = QgrafDiagram{}; // Очищаем для следующей
             continue;
         }
 
+        // Обработка тела диаграммы
         if (in_diagram) {
-            if (expecting_symmetry_factor) {
-                // Если строка не начинается со звездочки, значит это симметрийный коэффициент (например, "1" или "1/2")
-                if (line[0] != '*') {
-                    current_diagram.symmetry_factor = std::string(line);
-                    expecting_symmetry_factor = false;
+            if (expected_symmetry) {
+                // Пропускаем строки с комментариями до тех пор, пока не встретим коэффициент
+                if (is_comment(line)) continue;
+
+                current_diagram.symmetry_factor = parse_symmetry_factor(line);
+                expected_symmetry = false;
+            } else {
+                // Ищем строку с вершиной (заменили starts_with)
+                if (line.find("*vx") == 0) {
+                    current_diagram.vertices.push_back(parse_vx_line(line));
                 }
-            } else if (line.find("*vx(") == 0) {
-                // Парсим вершину
-                current_diagram.vertices.push_back(parse_vertex_line(line));
             }
         }
     }
@@ -84,44 +191,4 @@ std::vector<QgrafDiagram> QgrafOutputParser::parse() {
     return diagrams;
 }
 
-QgrafVertex QgrafOutputParser::parse_vertex_line(std::string_view line) const {
-    QgrafVertex vertex;
-    
-    // Отрезаем "*vx(" спереди и ")" с конца
-    size_t start = line.find('(');
-    size_t end = line.rfind(')');
-    if (start == std::string_view::npos || end == std::string_view::npos || start >= end) {
-        throw std::runtime_error("Неверный формат вершины Qgraf: " + std::string(line));
-    }
-
-    std::string_view args_str = line.substr(start + 1, end - start - 1);
-
-    // Парсим аргументы через запятую
-    size_t current = 0;
-    while (current < args_str.length()) {
-        size_t comma = args_str.find(',', current);
-        if (comma == std::string_view::npos) {
-            comma = args_str.length();
-        }
-
-        std::string_view arg = trim(args_str.substr(current, comma - current));
-        if (!arg.empty()) {
-            // arg имеет вид "F_conj(2)"
-            size_t paren_open = arg.find('(');
-            size_t paren_close = arg.find(')');
-            
-            if (paren_open != std::string_view::npos && paren_close != std::string_view::npos) {
-                std::string name = std::string(trim(arg.substr(0, paren_open)));
-                std::string id_str = std::string(trim(arg.substr(paren_open + 1, paren_close - paren_open - 1)));
-                
-                vertex.lines.push_back({name, std::stoi(id_str)});
-            }
-        }
-        current = comma + 1;
-    }
-
-    return vertex;
-}
-
 } // namespace dg::io
-

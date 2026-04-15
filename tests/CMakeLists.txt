@@ -7,16 +7,18 @@ add_executable(run_tests
     ${CMAKE_SOURCE_DIR}/src/io/theory_parser.cpp
     ${CMAKE_SOURCE_DIR}/src/adapter/qgraf_runner.cpp
     ${CMAKE_SOURCE_DIR}/src/io/qgraf_parser.cpp
+    ${CMAKE_SOURCE_DIR}/src/processor/manipulator.cpp # <--- ДОБАВЛЕНО
 )
 
-# Указываем, где искать entities.h
+# Указываем, где искать заголовки
 target_include_directories(run_tests PRIVATE 
     ${CMAKE_SOURCE_DIR}/src/core
     ${CMAKE_SOURCE_DIR}/src/io
     ${CMAKE_SOURCE_DIR}/src/adapter
+    ${CMAKE_SOURCE_DIR}/src/processor # <--- ДОБАВЛЕНО
 )
 
-# Смягченные флаги: проверяем код на адекватность, но без фанатизма (-Werror убрали)
+# Смягченные флаги: проверяем код на адекватность, но без фанатизма
 target_compile_options(run_tests PRIVATE 
     -Wall 
     -Wextra 
@@ -26,6 +28,4 @@ target_compile_options(run_tests PRIVATE
 # Линкуем только твою библиотеку dg_core
 target_link_libraries(run_tests PRIVATE dg_core)
 
-# Сообщаем CMake, что этот исполняемый файл — это тест. 
-# Теперь ты можешь собирать проект и просто писать "ctest" в консоли
 add_test(NAME SimpleCoreTests COMMAND run_tests)

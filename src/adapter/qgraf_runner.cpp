@@ -6,6 +6,7 @@
 #include <iostream>
 #include <cstdlib>
 #include <algorithm> // Для std::sort
+#include <set>       // <--- ДОБАВЛЕНО ДЛЯ ФИЛЬТРАЦИИ ДУБЛИКАТОВ
 
 namespace dg::adapter {
 
@@ -99,6 +100,8 @@ void QgrafRunner::write_model_mod(const core::Theory& theory) const {
     }
 
     out << "% Propagators\n";
+    std::set<std::string> seen_props;
+    
     for (const auto& prop : theory.propagators) {
         auto fields_expr = prop.fields.extract_bare_fields();
         const auto& comps = fields_expr.get_components();
@@ -110,26 +113,46 @@ void QgrafRunner::write_model_mod(const core::Theory& theory) const {
 
         char sign = f1->is_grassmann_odd() ? '-' : '+';
 
-        // ИСПРАВЛЕНИЕ: Убрали точку с запятой перед скобкой
-        out << "[" << get_qgraf_field_name(*f1) << ", " 
-            << get_qgraf_field_name(*f2) << ", " << sign << "]\n";
+        // Собираем строку пропагатора
+        std::string prop_str = "[" + get_qgraf_field_name(*f1) + ", " 
+                             + get_qgraf_field_name(*f2) + ", " + sign + "]";
+                             
+        // Записываем только если такой строки еще не было
+        if (seen_props.insert(prop_str).second) {
+            out << prop_str << "\n";
+        }
     }
 
     out << "\n% Vertices\n";
+    std::set<std::string> seen_verts;
+    
     for (const auto& vertex : theory.vertexes) {
         auto fields_expr = vertex.content.extract_bare_fields();
         const auto& comps = fields_expr.get_components();
         
         if (comps.empty()) continue;
 
-        out << "[";
+        std::vector<std::string> v_fields;
         for (size_t i = 0; i < comps.size(); ++i) {
             const auto* f = static_cast<const core::Field*>(comps[i].get());
-            out << get_qgraf_field_name(*f);
-            if (i + 1 < comps.size()) out << ", ";
+            v_fields.push_back(get_qgraf_field_name(*f));
         }
-        // ИСПРАВЛЕНИЕ: Убрали точку с запятой перед скобкой
-        out << "]\n";
+        
+        // Сортируем поля по алфавиту! 
+        // Теперь [V, F_conj, F] и [F_conj, V, F] будут идентичны для сета.
+        std::sort(v_fields.begin(), v_fields.end());
+
+        std::string vert_str = "[";
+        for (size_t i = 0; i < v_fields.size(); ++i) {
+            vert_str += v_fields[i];
+            if (i + 1 < v_fields.size()) vert_str += ", ";
+        }
+        vert_str += "]";
+
+        // Записываем только уникальные топологии
+        if (seen_verts.insert(vert_str).second) {
+            out << vert_str << "\n";
+        }
     }
 }
 

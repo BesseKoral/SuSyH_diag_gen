@@ -17,7 +17,7 @@ std::string_view QgrafParser::trim(std::string_view s) const noexcept {
     auto end = std::find_if_not(s.rbegin(), s.rend(), 
         [](unsigned char c) { return std::isspace(c); }).base();
         
-    return (start < end ? std::string_view(&*start, std::distance(start, end)) : std::string_view());
+    return (start < end ? std::string_view(&*start, static_cast<size_t>(std::distance(start, end))) : std::string_view());
 }
 
 bool QgrafParser::is_comment(std::string_view line) const noexcept {

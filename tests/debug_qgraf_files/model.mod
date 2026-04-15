@@ -1,0 +1,20 @@
+% Propagators
+[V, V, +]
+[F_conj, F, +]
+[C_conj_bar, C, -]
+[C_conj, C_bar, -]
+
+% Vertices
+[F, F_conj, V]
+[F, F_conj, V, V]
+[F, F_conj, V, V, V]
+[F, F_conj, V, V, V, V]
+[V, V, V]
+[C_bar, C_conj, V]
+[C_conj, C_conj_bar, V]
+[C, C_bar, V]
+[C, C_conj_bar, V]
+[C_bar, C_conj, V, V]
+[C_conj, C_conj_bar, V, V]
+[C, C_bar, V, V]
+[C, C_conj_bar, V, V]

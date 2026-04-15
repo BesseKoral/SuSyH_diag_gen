@@ -43,6 +43,8 @@ protected:
     Component& operator=(Component&& other) noexcept = default;
 };
 
+class Field; // <--- ДОБАВИТЬ ЭТУ СТРОКУ!
+
 // Container that contains components of all kinds
 class Expression {
 public:
@@ -118,6 +120,8 @@ public:
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
     void shift_indices(int point_shift, int gauge_shift) noexcept override;
     [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    // В секцию public класса Field:
+    void set_momentum_value(int val) noexcept;
 
 private:
     std::string letter_;

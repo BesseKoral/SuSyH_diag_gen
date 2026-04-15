@@ -244,6 +244,8 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
     is_grassmann_odd_ = dict::ParticleTraits::is_grassmann_odd(letter_);
     is_source_ = dict::ParticleTraits::is_source(letter_);
 
+    std::sort(conjugations_.begin(), conjugations_.end());
+
     int temp = std::abs(momentum_val_);
     if (temp > 1) {
         for (int i = 2; i * i <= temp; ++i) {
@@ -361,6 +363,12 @@ void Field::shift_indices(int point_shift, int gauge_shift) noexcept {
 
 int Field::get_max_gauge_index() const noexcept {
     return static_cast<int>(gauge_index_);
+}
+
+void Field::set_momentum_value(int val) noexcept {
+    momentum_val_ = val;
+    // Просто переиспользуем уже написанную функцию!
+    momentum_factors_ = factorize_momentum(momentum_val_); 
 }
 
 
@@ -511,9 +519,8 @@ bool Constant::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const Constant&>(other);
     return letter_ == o.letter_;
 }
-void Constant::shift_indices(int point_shift, int gauge_shift) noexcept {
-    // Ничего не делаем
-}
+void Constant::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+
 int Constant::get_max_gauge_index() const noexcept {
     return 0;
 }
@@ -593,9 +600,8 @@ bool ReservedConstant::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const ReservedConstant&>(other);
     return letter_ == o.letter_;
 }
-void ReservedConstant::shift_indices(int point_shift, int gauge_shift) noexcept {
-    // Ничего не делаем
-}
+void ReservedConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+
 int ReservedConstant::get_max_gauge_index() const noexcept {
     return 0;
 }
@@ -631,9 +637,8 @@ bool Momentum::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const Momentum&>(other);
     return letter_ == o.letter_;
 }
-void Momentum::shift_indices(int point_shift, int gauge_shift) noexcept {
-    // Ничего не делаем
-}
+void Momentum::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+
 int Momentum::get_max_gauge_index() const noexcept {
     return 0;
 }
@@ -676,8 +681,8 @@ bool DeltaFunction::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_;
 }
 
-void DeltaFunction::shift_indices(int point_shift, int gauge_shift) noexcept {
-    (void)gauge_shift; // У дельта-функций нет калибровочных индексов
+void DeltaFunction::shift_indices(int point_shift, int ) noexcept {
+    // У дельта-функций нет калибровочных индексов
     point1_ += static_cast<unsigned int>(point_shift);
     point2_ += static_cast<unsigned int>(point_shift);
 }
@@ -729,15 +734,13 @@ bool ComplexConstant::is_structurally_equal(const Component& other) const {
     return true;
 }
 
-bool Momentum::is_topologically_equal(const Component& other) const {
-    if (other.get_type() != ComponentType::Momentum) return false;
-    const auto& o = static_cast<const Momentum&>(other);
-    return letter_ == o.letter_;
+bool ComplexConstant::is_topologically_equal(const Component& other) const {
+    return is_structurally_equal(other);
 }
-void Momentum::shift_indices(int point_shift, int gauge_shift) noexcept {
+void ComplexConstant::shift_indices(int , int ) noexcept {
     // Ничего не делаем
 }
-int Momentum::get_max_gauge_index() const noexcept {
+int ComplexConstant::get_max_gauge_index() const noexcept {
     return 0;
 }
 
@@ -787,7 +790,7 @@ bool NumericConstant::is_topologically_equal(const Component& other) const {
     // Топология констант не отличается от их структуры
     return is_structurally_equal(other); 
 }
-void NumericConstant::shift_indices(int point_shift, int gauge_shift) noexcept {
+void NumericConstant::shift_indices(int , int ) noexcept {
     // Ничего не делаем
 }
 int NumericConstant::get_max_gauge_index() const noexcept {

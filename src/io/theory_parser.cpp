@@ -149,22 +149,15 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
         conjs.push_back(lexer_.get_next_token().value[0]);
     }
     
-    // 2. Номер и Точка (Обработка _1_2 или просто _1)
-    int number = 0;
+    // 2. Точка (всегда идет первым подчеркиванием)
     int point = 0;
     if (match(TokenType::Underscore)) {
-        int val1 = std::stoi(std::string(expect(TokenType::Number).value));
-        if (match(TokenType::Underscore)) {
-            number = val1;
-            point = std::stoi(std::string(expect(TokenType::Number).value));
-        } else {
-            point = val1; // Если подчеркивание одно, то это точка
-        }
+        point = std::stoi(std::string(expect(TokenType::Number).value));
     }
     
-    // 3. Калибровочный индекс
+    // 3. Калибровочный индекс (может быть ^ или вторым _)
     int gauge_idx = 0;
-    if (match(TokenType::Caret)) {
+    if (match(TokenType::Caret) || match(TokenType::Underscore)) {
         gauge_idx = std::stoi(std::string(expect(TokenType::Number).value));
     }
     
@@ -174,7 +167,8 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
         momentum = parse_momentum_block();
     }
     
-    return std::make_unique<dg::core::Field>(letter, number, conjs, point, gauge_idx, momentum);
+    // Номер (number) нам больше не нужен, передаем 0
+    return std::make_unique<dg::core::Field>(letter, 0, conjs, point, gauge_idx, momentum);
 }
 
 std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token& id_token) {

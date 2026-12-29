@@ -3,6 +3,6 @@ style = 'form.sty' ;
 model = 'model.mod' ;
 in = F ;
 out = F ;
-loops = 1 ;
+loops = 2 ;
 loop_momentum = k ;
 options = onepi ;

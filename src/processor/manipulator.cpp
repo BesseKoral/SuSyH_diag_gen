@@ -2,9 +2,91 @@
 #include <stdexcept>
 #include <map>
 #include <algorithm>
+#include <numeric>
+#include <cmath>
+#include <functional>
 #include <set>
 
 namespace dg::processor {
+
+// Глубокое сравнение с игнорированием немых индексов интегрирования (точек, калибровок).
+// Позволяет находить изоморфные физические дубликаты и СКЛАДЫВАТЬ их коэффициенты.
+static bool are_components_isomorphic(const core::Component* c1, const core::Component* c2) {
+    if (c1->get_type() != c2->get_type()) return false;
+    
+    if (c1->get_type() == core::ComponentType::Field) {
+        auto* f1 = static_cast<const core::Field*>(c1);
+        auto* f2 = static_cast<const core::Field*>(c2);
+        return f1->get_letter() == f2->get_letter() &&
+               f1->get_conjugations() == f2->get_conjugations() &&
+               f1->get_qgraf_id() == f2->get_qgraf_id() &&
+               f1->get_momentum_value() == f2->get_momentum_value();
+    }
+    else if (c1->get_type() == core::ComponentType::Operator) {
+        auto* o1 = static_cast<const core::Operator*>(c1);
+        auto* o2 = static_cast<const core::Operator*>(c2);
+        if (o1->get_letter() != o2->get_letter() || 
+            o1->get_conjugations() != o2->get_conjugations() ||
+            o1->get_spinor_down() != o2->get_spinor_down() ||
+            o1->get_spinor_up() != o2->get_spinor_up()) return false;
+        return are_components_isomorphic(o1->get_argument(), o2->get_argument());
+    }
+    else if (c1->get_type() == core::ComponentType::Generator) {
+        auto* g1 = static_cast<const core::Generator*>(c1);
+        auto* g2 = static_cast<const core::Generator*>(c2);
+        return g1->get_letter() == g2->get_letter() && 
+               g1->get_conjugations() == g2->get_conjugations();
+    }
+    else if (c1->get_type() == core::ComponentType::ReservedConstant) {
+        auto* r1 = static_cast<const core::ReservedConstant*>(c1);
+        auto* r2 = static_cast<const core::ReservedConstant*>(c2);
+        return r1->get_letter() == r2->get_letter() && r1->get_number() == r2->get_number();
+    }
+    else if (c1->get_type() == core::ComponentType::Constant) {
+        auto* cc1 = static_cast<const core::Constant*>(c1);
+        auto* cc2 = static_cast<const core::Constant*>(c2);
+        return cc1->get_letter() == cc2->get_letter() && cc1->get_power() == cc2->get_power();
+    }
+    else if (c1->get_type() == core::ComponentType::Momentum) {
+        auto* m1 = static_cast<const core::Momentum*>(c1);
+        auto* m2 = static_cast<const core::Momentum*>(c2);
+        return m1->get_letter() == m2->get_letter() && m1->get_power() == m2->get_power();
+    }
+    else if (c1->get_type() == core::ComponentType::DeltaFunction) {
+        auto* d1 = static_cast<const core::DeltaFunction*>(c1);
+        auto* d2 = static_cast<const core::DeltaFunction*>(c2);
+        return d1->get_letter() == d2->get_letter();
+    }
+    
+    return c1->is_structurally_equal(*c2);
+}
+
+static bool are_expressions_isomorphic(const core::Expression& a, const core::Expression& b) {
+    const auto& comps_a = a.get_components();
+    const auto& comps_b = b.get_components();
+    if (comps_a.size() != comps_b.size()) return false;
+    
+    bool a_has_nc = !comps_a.empty() && comps_a[0]->get_type() == core::ComponentType::NumericConstant;
+    bool b_has_nc = !comps_b.empty() && comps_b[0]->get_type() == core::ComponentType::NumericConstant;
+    if (a_has_nc != b_has_nc) return false;
+    
+    std::vector<bool> matched(comps_b.size(), false);
+    if (a_has_nc) matched[0] = true; 
+    
+    for (size_t i = (a_has_nc ? 1 : 0); i < comps_a.size(); ++i) {
+        bool found = false;
+        for (size_t j = (b_has_nc ? 1 : 0); j < comps_b.size(); ++j) {
+            if (!matched[j] && are_components_isomorphic(comps_a[i].get(), comps_b[j].get())) {
+                matched[j] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
 
 // ========================================================================
 // ПУБЛИЧНЫЙ API: Главный конвейер обработки
@@ -17,60 +99,89 @@ std::vector<MatchedDiagram> Manipulator::process(
     final_diagrams.reserve(qgraf_diagrams.size());
 
     for (const auto& qgraf_diag : qgraf_diagrams) {
-        // ЭТАП 1: Топологическое сопоставление и Декартово произведение
         MatchedDiagram matched = match_and_branch(qgraf_diag, theory);
-
         if (matched.branches.empty()) continue;
 
-        // Обрабатываем каждую базовую ветку
+        std::vector<core::Expression> unique_terms;
+
         for (auto& branch : matched.branches) {
-            
-            // ЭТАП 2: Сдвиг индексов и точек
             apply_index_shifts(branch);
-
-            // ЭТАП 3: Привязка импульсов внешних линий
             apply_external_kinematics(branch, theory);
-
-            // ЭТАП 4: Генерация всех перестановок одинаковых полей
+            
             auto permuted_branches = generate_permutations(branch);
             
-            // Сразу финализируем сгенерированные перестановки в готовые строки!
             for (auto& p_branch : permuted_branches) {
                 core::Expression final_term = finalize_expression(p_branch);
-                matched.terms.push_back(std::move(final_term));
+                
+                // ЗОЛОТОЕ ПРАВИЛО: Мы больше НЕ умножаем на S_qgraf!
+                // Базовый коэффициент уже идеален благодаря правильному Декартову произведению
+                // и учету экспоненциального фактора (1/n!) внутри finalize_expression.
+                // Единственное что делаем — складываем изоморфные физические дубликаты.
+
+                bool merged = false;
+                for (auto& existing_term : unique_terms) {
+                    if (are_expressions_isomorphic(existing_term, final_term)) {
+                        auto* nc_exist = static_cast<core::NumericConstant*>(existing_term.get_components_mut()[0].get());
+                        auto* nc_new = static_cast<core::NumericConstant*>(final_term.get_components_mut()[0].get());
+                        
+                        long long n1 = nc_exist->get_numerator();
+                        long long d1 = nc_exist->get_denominator();
+                        long long n2 = nc_new->get_numerator();
+                        long long d2 = nc_new->get_denominator();
+                        
+                        long long num = n1 * d2 + n2 * d1;
+                        long long den = d1 * d2;
+                        
+                        if (num != 0) {
+                            long long g = std::gcd(std::abs(num), std::abs(den));
+                            num /= g;
+                            den /= g;
+                            if (den < 0) { num = -num; den = -den; }
+                        } else {
+                            den = 1;
+                        }
+                        
+                        existing_term.get_components_mut()[0] = std::make_unique<core::NumericConstant>(static_cast<int>(num), static_cast<int>(den));
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) {
+                    unique_terms.push_back(std::move(final_term));
+                }
+            }
+        }
+        
+        // Отбрасываем слагаемые, которые взаимно уничтожились (0)
+        for (auto& term : unique_terms) {
+            auto* nc = static_cast<core::NumericConstant*>(term.get_components()[0].get());
+            if (nc->get_numerator() != 0) {
+                matched.terms.push_back(std::move(term));
             }
         }
 
-        // Очищаем сырые ветки, они нам больше не нужны, чтобы не тратить память
         matched.branches.clear(); 
-
-        // Кладем готовую диаграмму в итоговый массив РОВНО ОДИН РАЗ
         final_diagrams.push_back(std::move(matched));
     }
 
     return final_diagrams;
 }
 
-// ========================================================================
-// 1. Поиск совпадений и внедрение qgraf_id
-// ========================================================================
-std::vector<core::Expression> Manipulator::find_and_inject_matches(
+std::vector<std::pair<core::Expression, size_t>> Manipulator::find_and_inject_matches(
     const core::Expression& qgraf_vertex, 
     const core::Theory& theory
 ) const {
-    std::vector<core::Expression> matched_vertices;
-
+    std::vector<std::pair<core::Expression, size_t>> matched_vertices;
     core::Expression qgraf_clone = qgraf_vertex;
     auto qgraf_fields = qgraf_clone.get_all_fields_mut();
 
-    for (const auto& theory_vertex : theory.vertexes) {
-        if (!qgraf_vertex.is_topologically_equal(theory_vertex.content)) {
+    for (size_t t_idx = 0; t_idx < theory.vertexes.size(); ++t_idx) {
+        if (!qgraf_vertex.is_topologically_equal(theory.vertexes[t_idx].content)) {
             continue;
         }
 
-        core::Expression clone = theory_vertex.content;
+        core::Expression clone = theory.vertexes[t_idx].content;
         auto theory_fields = clone.get_all_fields_mut();
-
         std::vector<bool> used(theory_fields.size(), false);
 
         for (auto* qf : qgraf_fields) {
@@ -84,16 +195,11 @@ std::vector<core::Expression> Manipulator::find_and_inject_matches(
                 }
             }
         }
-
-        matched_vertices.push_back(std::move(clone));
+        matched_vertices.push_back({std::move(clone), t_idx});
     }
-
     return matched_vertices;
 }
 
-// ========================================================================
-// 2. Декартово произведение (Cartesian Product) без рекурсии
-// ========================================================================
 MatchedDiagram Manipulator::match_and_branch(
     const io::QgrafVoidDiagram& qgraf_diag, 
     const core::Theory& theory
@@ -102,14 +208,12 @@ MatchedDiagram Manipulator::match_and_branch(
     matched.name = qgraf_diag.name;
     matched.symmetry_factor = qgraf_diag.symmetry_factor;
 
-    std::vector<std::vector<core::Expression>> candidates;
+    std::vector<std::vector<std::pair<core::Expression, size_t>>> candidates;
     candidates.reserve(qgraf_diag.vertices.size());
 
     for (const auto& qgraf_v : qgraf_diag.vertices) {
         auto matches = find_and_inject_matches(qgraf_v, theory);
-        if (matches.empty()) {
-            return matched; 
-        }
+        if (matches.empty()) return matched; 
         candidates.push_back(std::move(matches));
     }
 
@@ -122,37 +226,29 @@ MatchedDiagram Manipulator::match_and_branch(
     while (!done) {
         DiagramBranch branch;
         branch.vertices.reserve(num_vertices);
-
+        branch.theory_indices.reserve(num_vertices);
+        
         for (size_t i = 0; i < num_vertices; ++i) {
-            branch.vertices.push_back(candidates[i][indices[i]]);
+            branch.vertices.push_back(candidates[i][indices[i]].first);
+            branch.theory_indices.push_back(candidates[i][indices[i]].second);
         }
+        
         matched.branches.push_back(std::move(branch));
 
-       // Крутим одометр (справа налево)
         for (size_t k = num_vertices; k > 0; --k) {
             size_t i = k - 1;
             indices[i]++;
-            if (indices[i] < candidates[i].size()) {
-                break; 
-            }
-            
+            if (indices[i] < candidates[i].size()) break; 
             indices[i] = 0;
-            if (i == 0) {
-                done = true; 
-            }
+            if (i == 0) done = true; 
         }
     }
-
     return matched;
 }
 
-// ========================================================================
-// ЭТАП 2: Сдвиг индексов 
-// ========================================================================
 void Manipulator::apply_index_shifts(DiagramBranch& branch) const {
     int current_gauge_shift = 0;
     int current_point_shift = 0;
-
     for (auto& vertex : branch.vertices) {
         vertex.shift_indices(current_point_shift, current_gauge_shift);
         current_gauge_shift = vertex.get_max_gauge_index();
@@ -160,9 +256,6 @@ void Manipulator::apply_index_shifts(DiagramBranch& branch) const {
     }
 }
 
-// ========================================================================
-// ЭТАП 3: Привязка физических импульсов к внешним линиям
-// ========================================================================
 void Manipulator::apply_external_kinematics(DiagramBranch& branch, const core::Theory& theory) const {
     auto bare_type = theory.type.extract_bare_fields();
     const auto& type_fields = bare_type.get_components();
@@ -183,7 +276,6 @@ void Manipulator::apply_external_kinematics(DiagramBranch& branch, const core::T
             if (f->get_qgraf_id().has_value() && f->get_qgraf_id().value() < 0) {
                 int id = f->get_qgraf_id().value();
                 size_t index = static_cast<size_t>(std::abs(id)) - 1;
-                
                 if (index < external_fields.size()) {
                     f->set_momentum_value(external_fields[index]->get_momentum_value());
                 }
@@ -192,14 +284,11 @@ void Manipulator::apply_external_kinematics(DiagramBranch& branch, const core::T
     }
 }
 
-// Вспомогательная структура для перестановок
 struct FieldGroup {
     std::vector<core::Field*> fields;
     std::vector<std::vector<int>> all_id_permutations;
 };
-// ========================================================================
-// ЭТАП 4: Перестановки qgraf_id (С фильтрацией по Сигнатуре Спариваний)
-// ========================================================================
+
 std::vector<DiagramBranch> Manipulator::generate_permutations(
     const DiagramBranch& base_branch
 ) const {
@@ -208,14 +297,12 @@ std::vector<DiagramBranch> Manipulator::generate_permutations(
 
     for (auto& vertex : current_branch.vertices) {
         std::map<std::string, std::vector<core::Field*>> local_groups;
-
         auto fields = vertex.get_all_fields_mut();
         for (auto* f : fields) {
             std::string key = f->get_letter();
             auto conjs = f->get_conjugations();
             std::sort(conjs.begin(), conjs.end());
             for (char c : conjs) key += c;
-
             local_groups[key].push_back(f);
         }
 
@@ -223,46 +310,41 @@ std::vector<DiagramBranch> Manipulator::generate_permutations(
             if (f_vec.size() > 1) {
                 FieldGroup group;
                 group.fields = std::move(f_vec);
-
                 std::vector<int> ids;
-                for (auto* f : group.fields) {
-                    ids.push_back(f->get_qgraf_id().value());
-                }
-
+                for (auto* f : group.fields) ids.push_back(f->get_qgraf_id().value());
                 std::sort(ids.begin(), ids.end());
-
-                // Генерируем все "слепые" математические перестановки
+                
+                std::vector<size_t> p_indices(ids.size());
+                std::iota(p_indices.begin(), p_indices.end(), 0);
+                
                 do {
-                    group.all_id_permutations.push_back(ids);
-                } while (std::next_permutation(ids.begin(), ids.end()));
-
+                    std::vector<int> current_perm;
+                    current_perm.reserve(ids.size());
+                    for (size_t idx : p_indices) {
+                        current_perm.push_back(ids[idx]);
+                    }
+                    group.all_id_permutations.push_back(current_perm);
+                } while (std::next_permutation(p_indices.begin(), p_indices.end()));
+                
                 groups.push_back(std::move(group));
             }
         }
     }
 
-    if (groups.empty()) {
-        return {base_branch};
-    }
-
-    // Собираем плоский массив указателей на все поля, чтобы быстро строить сигнатуры
-    std::vector<core::Field*> all_fields_linear;
-    for (auto& vertex : current_branch.vertices) {
-        auto vf = vertex.get_all_fields_mut();
-        all_fields_linear.insert(all_fields_linear.end(), vf.begin(), vf.end());
-    }
-
     std::vector<DiagramBranch> result_branches;
-    
-    // Сет для хранения уникальных физических Сигнатур
-    std::set<std::vector<std::pair<int, int>>> seen_signatures;
-
     size_t num_groups = groups.size();
+    
+    if (num_groups == 0) {
+        result_branches.push_back(current_branch);
+        return result_branches;
+    }
+
     std::vector<size_t> indices(num_groups, 0);
     bool done = false;
 
+    // Генерируем все перестановки. Локальная фильтрация дубликатов здесь удалена,
+    // так как алгебраическое слияние в главном цикле сделает всё безупречно!
     while (!done) {
-        // 1. Применяем текущую комбинацию ID к полям
         for (size_t i = 0; i < num_groups; ++i) {
             const auto& current_ids = groups[i].all_id_permutations[indices[i]];
             for (size_t f_idx = 0; f_idx < groups[i].fields.size(); ++f_idx) {
@@ -270,67 +352,43 @@ std::vector<DiagramBranch> Manipulator::generate_permutations(
             }
         }
 
-        // 2. Строим Сигнатуру Спариваний (Pairing Signature)
-        std::map<int, std::vector<int>> id_map;
-        for (size_t i = 0; i < all_fields_linear.size(); ++i) {
-            if (all_fields_linear[i]->get_qgraf_id().has_value()) {
-                id_map[all_fields_linear[i]->get_qgraf_id().value()].push_back(static_cast<int>(i));
-            }
-        }
+        result_branches.push_back(current_branch);
 
-        std::vector<std::pair<int, int>> sig;
-        for (auto const& [id, field_indices] : id_map) {
-            // Для внутренних линий: записываем пару (Индекс поля А, Индекс поля Б)
-            if (id > 0 && field_indices.size() == 2) {
-                int u = field_indices[0];
-                int v = field_indices[1];
-                sig.push_back({std::min(u, v), std::max(u, v)});
-            } 
-            // Для внешних линий: записываем пару (ID_Qgraf, Индекс поля)
-            else if (id < 0 && field_indices.size() == 1) {
-                sig.push_back({id, field_indices[0]});
-            }
-        }
-        // Сортируем сигнатуру, чтобы порядок пар не имел значения
-        std::sort(sig.begin(), sig.end());
-
-        // 3. Если такая Сигнатура встречается впервые — это уникальная физическая диаграмма!
-        if (seen_signatures.insert(sig).second) {
-            result_branches.push_back(current_branch);
-        }
-
-        // Крутим одометр перестановок (справа налево)
         for (size_t k = num_groups; k > 0; --k) {
             size_t i = k - 1;
             indices[i]++;
-            if (indices[i] < groups[i].all_id_permutations.size()) {
-                break;
-            }
+            if (indices[i] < groups[i].all_id_permutations.size()) break;
             indices[i] = 0;
-            if (i == 0) {
-                done = true;
-            }
+            if (i == 0) done = true;
         }
     }
 
     return result_branches;
 }
-// ========================================================================
-// ФИНАЛИЗАЦИЯ: Слияние, сортировка, грассмановы знаки и источники
-// ========================================================================
+
 core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
     core::Expression final_expr;
-    
     core::NumericConstant total_num(1, 1);
     std::map<char, int> const_powers;
     std::vector<std::unique_ptr<core::Component>> other_front;
     std::vector<std::unique_ptr<core::Component>> back_fields;
 
-    // Шаг 1 & 2 & 4: Слияние вершин, перемножение дробей и разброс по корзинам
+    // Считаем экспоненциальный коэффициент 1/n! (Фундамент теоремы Вика)
+    std::map<size_t, int> counts;
+    for (size_t t_idx : branch.theory_indices) {
+        counts[t_idx]++;
+    }
+    long long denom = 1;
+    for (auto const& [idx, count] : counts) {
+        long long fact = 1;
+        for (int k = 2; k <= count; ++k) fact *= k;
+        denom *= fact;
+    }
+    total_num.multiply_by(core::NumericConstant(1, static_cast<int>(denom)));
+
     for (auto& vertex : branch.vertices) {
         for (auto& comp : vertex.get_components_mut()) {
             auto type = comp->get_type();
-            
             if (type == core::ComponentType::NumericConstant) {
                 auto* nc = static_cast<core::NumericConstant*>(comp.get());
                 total_num.multiply_by(*nc);
@@ -343,50 +401,37 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
                 back_fields.push_back(std::move(comp));
             } 
             else {
-                // Генераторы, Резервные константы, Импульсы
                 other_front.push_back(std::move(comp));
             }
         }
     }
 
-    // Вспомогательная лямбда для извлечения сырого поля сквозь операторы
     auto get_field = [](core::Component* c) -> core::Field* {
         core::Component* curr = c;
         while (curr && curr->get_type() == core::ComponentType::Operator) {
             curr = static_cast<core::Operator*>(curr)->get_argument_mut();
         }
-        if (curr && curr->get_type() == core::ComponentType::Field) {
-            return static_cast<core::Field*>(curr);
-        }
+        if (curr && curr->get_type() == core::ComponentType::Field) return static_cast<core::Field*>(curr);
         return nullptr;
     };
 
     int grassmann_sign = 1;
 
-    // Вспомогательная лямбда для перемещения компонента с учетом Грассмановых прыжков
     auto move_to = [&](size_t from, size_t to) {
         if (from == to) return;
         bool is_moving_odd = back_fields[from]->is_grassmann_odd();
-        
-        // Если переносим нечетный элемент, считаем нечетные элементы, через которые он прыгает
         if (is_moving_odd) {
-            if (from > to) { // Движемся влево
-                for (size_t k = to; k < from; ++k) {
-                    if (back_fields[k]->is_grassmann_odd()) grassmann_sign *= -1;
-                }
-            } else { // Движемся вправо
-                for (size_t k = from + 1; k <= to; ++k) {
-                    if (back_fields[k]->is_grassmann_odd()) grassmann_sign *= -1;
-                }
+            if (from > to) { 
+                for (size_t k = to; k < from; ++k) if (back_fields[k]->is_grassmann_odd()) grassmann_sign *= -1;
+            } else { 
+                for (size_t k = from + 1; k <= to; ++k) if (back_fields[k]->is_grassmann_odd()) grassmann_sign *= -1;
             }
         }
-        
         auto moving_comp = std::move(back_fields[from]);
         back_fields.erase(back_fields.begin() + static_cast<std::ptrdiff_t>(from));
         back_fields.insert(back_fields.begin() + static_cast<std::ptrdiff_t>(to), std::move(moving_comp));
     };
 
-    // Шаг 5а: Вытягиваем внешние линии (qgraf_id < 0) вперед
     std::vector<int> external_ids;
     for (const auto& comp : back_fields) {
         if (auto* f = get_field(comp.get())) {
@@ -395,7 +440,6 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
             }
         }
     }
-    // Сортируем (чтобы -2 шло перед -1, как в твоем примере)
     std::sort(external_ids.begin(), external_ids.end());
     
     size_t current_target = 0;
@@ -410,7 +454,6 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
         }
     }
 
-    // Шаг 5б: Спаривание внутренних пропагаторов (qgraf_id > 0)
     std::vector<int> internal_ids;
     for (const auto& comp : back_fields) {
         if (auto* f = get_field(comp.get())) {
@@ -421,8 +464,7 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
     }
     std::sort(internal_ids.begin(), internal_ids.end());
     internal_ids.erase(std::unique(internal_ids.begin(), internal_ids.end()), internal_ids.end());
-
-   const size_t NO_IDX = static_cast<size_t>(-1); // Константа для отсутствующего индекса
+    const size_t NO_IDX = static_cast<size_t>(-1); 
 
     for (int id : internal_ids) {
         size_t first_idx = NO_IDX, second_idx = NO_IDX;
@@ -435,19 +477,15 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
         }
         
         if (first_idx != NO_IDX && second_idx != NO_IDX) {
-            // Тянем первую часть пары
             move_to(first_idx, current_target);
-            // Тянем вторую часть пары рядом с первой
             move_to(second_idx, current_target + 1);
 
-            // Шаг 6: Если оба поля "голые", ставим сопряженное (#) левее
             bool is_first_bare = back_fields[current_target]->get_type() == core::ComponentType::Field;
             bool is_second_bare = back_fields[current_target + 1]->get_type() == core::ComponentType::Field;
             if (is_first_bare && is_second_bare) {
                 auto* f1 = static_cast<core::Field*>(back_fields[current_target].get());
                 auto* f2 = static_cast<core::Field*>(back_fields[current_target + 1].get());
                 if (!f1->has_conjugation('#') && f2->has_conjugation('#')) {
-                    // Меняем их местами (с учетом Грассмана)
                     move_to(current_target + 1, current_target);
                 }
             }
@@ -455,26 +493,82 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
         }
     }
 
-// Шаг 7: Конвертация в источники (qgraf_id оставляем для истории/отладки)
+    // --- Топологическая Канонизация внутренних qgraf_id ---
+    // Это залог того, что дубликаты из-за симметрии узлов (как в d9) получат одинаковые ID!
+    std::map<int, std::vector<core::Component*>> id_to_comps;
     for (auto& comp : back_fields) {
         if (auto* f = get_field(comp.get())) {
             if (f->get_qgraf_id().value_or(-1) > 0) {
-                f->convert_to_source(); // F -> j
+                id_to_comps[f->get_qgraf_id().value()].push_back(comp.get());
+                f->convert_to_source(); 
             }
-
         }
     }
+    
+    // ВНИМАНИЕ: Сигнатура игнорирует немые индексы _point и ^gauge. 
+    // Это позволяет симметричным линиям из разных узлов получать ИДЕНТИЧНЫЕ сигнатуры!
+    std::function<std::string(const core::Component*)> get_comp_sig = [&](const core::Component* c) -> std::string {
+        if (!c) return "";
+        if (c->get_type() == core::ComponentType::Operator) {
+            auto* op = static_cast<const core::Operator*>(c);
+            std::string s = op->get_letter();
+            auto conjs = op->get_conjugations();
+            std::sort(conjs.begin(), conjs.end());
+            for (char conj : conjs) s += conj;
+            if (op->get_spinor_down().has_value()) s += "{_" + std::to_string(op->get_spinor_down().value()) + "}";
+            if (op->get_spinor_up().has_value()) s += "{^" + std::to_string(op->get_spinor_up().value()) + "}";
+            return s + "(" + get_comp_sig(op->get_argument()) + ")";
+        } else if (c->get_type() == core::ComponentType::Field) {
+            auto* f = static_cast<const core::Field*>(c);
+            std::string s = f->get_letter();
+            auto conjs = f->get_conjugations();
+            std::sort(conjs.begin(), conjs.end());
+            for (char conj : conjs) s += conj;
+            s += "{" + std::to_string(f->get_momentum_value()) + "}"; // momentum важен, а point и gauge игнорируем!
+            return s;
+        }
+        return "";
+    };
 
-    // Шаг 3: Упрощение i^3 -> -i (Трик с делением по модулю)
+    struct PairInfo {
+        int old_id;
+        std::string sig;
+        std::vector<core::Component*> comps;
+    };
+    std::vector<PairInfo> pairs;
+    
+    for (auto& [id, comps] : id_to_comps) {
+        if (comps.size() == 2) {
+            std::string s1 = get_comp_sig(comps[0]);
+            std::string s2 = get_comp_sig(comps[1]);
+            if (s1 > s2) std::swap(s1, s2);
+            pairs.push_back({id, s1 + "::" + s2, comps});
+        }
+    }
+    
+    std::sort(pairs.begin(), pairs.end(), [](const PairInfo& a, const PairInfo& b) {
+        if (a.sig != b.sig) return a.sig < b.sig;
+        return a.old_id < b.old_id; 
+    });
+    
+    int new_id = 1;
+    for (auto& p : pairs) {
+        for (auto* c : p.comps) {
+            auto* f = get_field(c);
+            if (f) f->set_qgraf_id(new_id);
+        }
+        new_id++;
+    }
+
     if (const_powers.count('i')) {
         int i_pow = const_powers['i'];
-        int i_mod = i_pow % 4;
+        int i_mod = (i_pow % 4 + 4) % 4;
         if (i_mod == 2 || i_mod == 3) total_num.multiply_by(-1);
         const_powers['i'] = (i_mod == 1 || i_mod == 3) ? 1 : 0;
     }
 
-    // Шаг 8: Итоговая сборка Expression
     total_num.multiply_by(grassmann_sign);
+    
     final_expr.add_component(std::make_unique<core::NumericConstant>(total_num));
     
     for (auto [letter, power] : const_powers) {

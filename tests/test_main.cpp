@@ -2,7 +2,7 @@
 #include <fstream>
 #include <filesystem>
 #include <string>
-#include <chrono> // <--- ДОБАВЛЕНО ДЛЯ ЗАМЕРА ВРЕМЕНИ
+#include <chrono>
 
 #include "theory_parser.h"
 #include "qgraf_runner.h"
@@ -10,9 +10,6 @@
 #include "manipulator.h"
 #include "entities.h"
 
-// ========================================================================
-// ВРЕМЕННЫЙ ПРИНТЕР (Для вывода AST обратно в строку)
-// ========================================================================
 std::string component_to_string(const dg::core::Component* comp) {
     using namespace dg::core;
     if (!comp) return "";
@@ -67,8 +64,6 @@ std::string component_to_string(const dg::core::Component* comp) {
         if (rc->get_momentum_value() != 0) res += "{" + std::to_string(rc->get_momentum_value()) + "}";
         return res;
     }
-    // Momentum, Delta, ComplexConstant можно добавить по аналогии, 
-    // но для нашего тестового вывода этого хватит.
     return "[UNPRINTABLE_COMPONENT]";
 }
 
@@ -82,45 +77,22 @@ std::string expression_to_string(const dg::core::Expression& expr) {
     return res;
 }
 
-// ========================================================================
-// MAIN: Главный прогон
-// ========================================================================
 int main() {
     try {
-        // 1. Устанавливаем пути
-        // ПАПКА С БИНАРНИКОМ И form.sty
         std::filesystem::path qgraf_bin_dir = "/home/korkal/programming/Science/qgraf-3.6.10/";
-        
-        // ПАПКА ДЛЯ ВРЕМЕННЫХ ФАЙЛОВ (Песочница)
         std::filesystem::path qgraf_files_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/debug_qgraf_files/";
-        
-        // ПАПКА ДЛЯ ИТОГОВОГО ВЫВОДА
         std::filesystem::path progon_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/Test_progon/";
         
         std::filesystem::create_directories(qgraf_files_dir);
         std::filesystem::create_directories(progon_dir);
-
         std::filesystem::path progon_file = progon_dir / "progon.txt";
 
-        // 2. Исходная теория
         std::string raw_theory = 
-            "Type:\n"
-            "F#_1^1{-1}*F_1^1{1}\n"
-            "Option:\n"
-            "Loops:\n"
-            "1\n"
-            "Order:\n"
-            "4\n"
-            "Propagators:\n"
-            "V_1^1{1}*V_2^1{1}\n"
-            "2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}\n"
-            "F#_1^1{1}*F_2^1{1}\n"
-            "-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
-            "C|#_1^1{1}*C_2^1{1}\n"
-            "-1/4*i*e^0*I{1^-2}*D#_2(D_1(d_{1}{12}))\n"
-            "C#_1^1{1}*C|_2^1{1}\n"
-            "-1/4*i*e^0*I{1^-2}*D#_2(D_1(d_{1}{12}))\n"
-            "Vertexes:\n"
+            "Type:\nF#_1^1{-1}*F_1^1{1}\nOption:\nLoops:\n2\nOrder:\n4\nPropagators:\n"
+            "V_1^1{1}*V_2^1{1}\n2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}\nF#_1^1{1}*F_2^1{1}\n"
+            "-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\nC|#_1^1{1}*C_2^1{1}\n"
+            "-1/4*i*e^0*I{1^-2}*D#_2(D_1(d_{1}{12}))\nC#_1^1{1}*C|_2^1{1}\n"
+            "-1/4*i*e^0*I{1^-2}*D#_2(D_1(d_{1}{12}))\nVertexes:\n"
             "1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
             "1/2*i*e^2*T^1_2^3*T^4_3^5*F#_1^2{30}*V_1^1{-3}*V_1^4{-5}*F_1_5{-2}\n"
             "1/3*i*e^3*T^1_2^3*T^4_3^5*T^6_5^7*F#_1^2{210}*V_1^1{-3}*V_1^4{-5}*V_1^6{-7}*F_1_7{-2}\n"
@@ -140,20 +112,13 @@ int main() {
         dg::io::TheoryParser theory_parser(raw_theory);
         dg::core::Theory theory = theory_parser.parse();
 
-        // --- СТАРТ ТАЙМЕРА ЧИСТОЙ ГЕНЕРАЦИИ ---
         auto gen_start_time = std::chrono::high_resolution_clock::now();
 
         std::cout << ">>> 2. Запуск Qgraf..." << std::endl;
-        
-        // Используем раздельные директории
         dg::adapter::QgrafConfig config = dg::adapter::QgrafConfig::from_qgraf_dir(
-            qgraf_bin_dir,    // Откуда брать a.out и form.sty
-            qgraf_files_dir,  // Куда писать qgraf.dat, model.mod, output.txt
-            "a.out"           // Имя бинарника
+            qgraf_bin_dir, qgraf_files_dir, "a.out"
         );
-        // Отключаем очистку, чтобы ты мог посмотреть промежуточные файлы
         config.cleanup_after_run = false; 
-        config.verbose_debug = true;      
 
         dg::adapter::QgrafRunner runner(config);
         std::string qgraf_output = runner.generate_diagrams(theory);
@@ -166,19 +131,14 @@ int main() {
         dg::processor::Manipulator manipulator;
         auto final_diagrams = manipulator.process(theory, void_diagrams);
 
-        // --- ФИНИШ ТАЙМЕРА ЧИСТОЙ ГЕНЕРАЦИИ ---
         auto gen_end_time = std::chrono::high_resolution_clock::now();
         auto gen_duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(gen_end_time - gen_start_time).count();
 
         std::cout << ">>> 5. Запись результатов в " << progon_file.string() << "..." << std::endl;
         std::ofstream out(progon_file);
-        if (!out) throw std::runtime_error("Не удалось открыть файл для записи progon.txt");
-
-        int total_topologies = 0;
+        
         int total_terms = 0;
-
         for (const auto& diag : final_diagrams) {
-            total_topologies++;
             out << diag.name << ":\n";
             int count = 1;
             for (const auto& term : diag.terms) {
@@ -189,14 +149,8 @@ int main() {
             out << "--------------------------------------------------\n";
         }
 
-        std::cout << "==================================================\n";
-        std::cout << ">>> УСПЕШНО ЗАВЕРШЕНО!\n";
-        std::cout << ">>> СТАТИСТИКА ПРОГОНА:\n";
-        std::cout << "    Успешно сопоставлено топологий Qgraf: " << total_topologies << "\n";
-        std::cout << "    Сгенерировано итоговых слагаемых:     " << total_terms << "\n";
-        std::cout << "    Чистое время генерации (без вывода):  " << gen_duration_ms << " мс\n";
-        std::cout << "==================================================\n";
-        std::cout << "Результаты сохранены в: " << progon_file.string() << std::endl;
+        std::cout << "Успешно сгенерировано слагаемых без дубликатов: " << total_terms << "\n";
+        std::cout << "Чистое время генерации: " << gen_duration_ms << " мс\n";
 
     } catch (const std::exception& e) {
         std::cerr << "\n[КРИТИЧЕСКАЯ ОШИБКА]: " << e.what() << std::endl;

@@ -2,29 +2,25 @@
 
 #include <vector>
 #include <string>
+#include <utility>
 #include "../core/entities.h"
 #include "../io/qgraf_parser.h"
 
 namespace dg::processor {
 
-
 struct DiagramBranch {
     std::vector<core::Expression> vertices;
+    std::vector<size_t> theory_indices; // Индексы теории для факториала (1/n!)
 };
 
 struct MatchedDiagram {
-    std::string name;                            
-    core::NumericConstant symmetry_factor{1, 1};       
+    std::string name;                                  
+    // symmetry_factor сохраняем только для истории, в расчетах он БОЛЬШЕ НЕ УЧАСТВУЕТ
+    core::NumericConstant symmetry_factor{1, 1}; 
 
-    // Промежуточный этап: сырые ветки после декартова произведения
     std::vector<DiagramBranch> branches; 
-    
-    // Итоговый этап: готовые аналитические выражения (слагаемые)
     std::vector<core::Expression> terms; 
 };
-
-// ... 
-
 
 class Manipulator {
 public:
@@ -42,23 +38,18 @@ private:
         const core::Theory& theory
     ) const;
 
-    [[nodiscard]] std::vector<core::Expression> find_and_inject_matches(
+    [[nodiscard]] std::vector<std::pair<core::Expression, size_t>> find_and_inject_matches(
         const core::Expression& qgraf_vertex, 
         const core::Theory& theory
     ) const;
 
     void apply_index_shifts(DiagramBranch& branch) const;
 
-    void calculate_exponential_factor(DiagramBranch& branch) const;
-    
-
     [[nodiscard]] std::vector<DiagramBranch> generate_permutations(
         const DiagramBranch& base_branch
     ) const;
 
     void apply_external_kinematics(DiagramBranch& branch, const core::Theory& theory) const;
-
-    // 2. В класс Manipulator добавляем приватный метод финализации
 
     [[nodiscard]] core::Expression finalize_expression(DiagramBranch& branch) const;
 };

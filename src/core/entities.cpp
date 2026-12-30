@@ -4,7 +4,6 @@
 #include <tuple>     // Для удобного сравнения полей
 #include <algorithm> // Для std::find
 #include <cmath>     // Для std::abs
-#include <cstdlib>   // Для std::abor
 
 
 
@@ -171,13 +170,48 @@ void Expression::get_components_of_type(ComponentType type, std::vector<const Co
 
 bool Expression::is_structurally_equal(const Expression& other) const {
     if (components_.size() != other.components_.size()) return false;
-    
-    // Независимое от порядка сравнение
-    std::vector<bool> matched(other.components_.size(), false);
-    for (const auto& comp1 : components_) {
+
+    std::vector<const Component*> odd_this;
+    std::vector<const Component*> even_this;
+    odd_this.reserve(components_.size());
+    even_this.reserve(components_.size());
+    for (const auto& comp : components_) {
+        if (comp->is_grassmann_odd()) {
+            odd_this.push_back(comp.get());
+        } else {
+            even_this.push_back(comp.get());
+        }
+    }
+
+    std::vector<const Component*> odd_other;
+    std::vector<const Component*> even_other;
+    odd_other.reserve(other.components_.size());
+    even_other.reserve(other.components_.size());
+    for (const auto& comp : other.components_) {
+        if (comp->is_grassmann_odd()) {
+            odd_other.push_back(comp.get());
+        } else {
+            even_other.push_back(comp.get());
+        }
+    }
+
+    if (odd_this.size() != odd_other.size() || even_this.size() != even_other.size()) {
+        return false;
+    }
+
+    // 1. Антикоммутирующие (грассманово-нечетные) компоненты обязаны совпадать строго по порядку
+    for (size_t i = 0; i < odd_this.size(); ++i) {
+        if (!odd_this[i]->is_structurally_equal(*odd_other[i])) {
+            return false;
+        }
+    }
+
+    // 2. Коммутирующие (грассманово-четные) компоненты сопоставляются как мультимножество
+    std::vector<bool> matched(even_other.size(), false);
+    for (const auto* comp1 : even_this) {
         bool found = false;
-        for (size_t i = 0; i < other.components_.size(); ++i) {
-            if (!matched[i] && comp1->is_structurally_equal(*other.components_[i])) {
+        for (size_t i = 0; i < even_other.size(); ++i) {
+            if (!matched[i] && comp1->is_structurally_equal(*even_other[i])) {
                 matched[i] = true;
                 found = true;
                 break;
@@ -282,7 +316,7 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
         throw std::invalid_argument("Field::Field: number cannot be negative");
     }
     if (point < 0 || gauge_index < 0) {
-        std::abort(); 
+        throw std::invalid_argument("Field::Field: point and gauge_index cannot be negative");
     }
     point_ = static_cast<unsigned int>(point);
     gauge_index_ = static_cast<unsigned int>(gauge_index);
@@ -422,9 +456,13 @@ Operator::Operator(std::string letter, std::vector<char> conjugations, int point
       spinor_index_down_(spinor_index_down), spinor_index_up_(spinor_index_up),
       argument_(std::move(argument)) 
 {
-    // Защита от некорректных точек (как в Field)
+    // Защита от некорректных точек и отрицательных спинорных индексов
     if (point < 0) {
-        std::abort(); 
+        throw std::invalid_argument("Operator::Operator: point cannot be negative");
+    }
+    if ((spinor_index_down_.has_value() && *spinor_index_down_ < 0) ||
+        (spinor_index_up_.has_value() && *spinor_index_up_ < 0)) {
+        throw std::invalid_argument("Operator::Operator: spinor index cannot be negative");
     }
     point_ = static_cast<unsigned int>(point);
     normalize_conjugations(conjugations_);
@@ -664,7 +702,9 @@ ReservedConstant::ReservedConstant(char letter, int number, int momentum_val, in
       momentum_factors_(factorize_momentum(momentum_val)),
       power_(power)
 {
-    if (number < 0) std::abort();
+    if (number < 0) {
+        throw std::invalid_argument("ReservedConstant::ReservedConstant: number cannot be negative");
+    }
     number_ = static_cast<unsigned int>(number);
 }
 
@@ -742,7 +782,9 @@ int Momentum::get_max_gauge_index() const noexcept {
 DeltaFunction::DeltaFunction(char letter, int momentum_val, int point1, int point2)
     : letter_(letter), momentum_val_(momentum_val), momentum_factors_(factorize_momentum(momentum_val)) 
 {
-    if (point1 < 0 || point2 < 0) std::abort();
+    if (point1 < 0 || point2 < 0) {
+        throw std::invalid_argument("DeltaFunction::DeltaFunction: point indices cannot be negative");
+    }
     point1_ = static_cast<unsigned int>(point1);
     point2_ = static_cast<unsigned int>(point2);
 }
@@ -902,17 +944,21 @@ int ComplexConstant::get_max_spinor_index() const noexcept {
 // ============================================================================
 // 9. NUMERIC CONSTANT
 // ============================================================================
-NumericConstant::NumericConstant(int numerator, int denominator) 
+NumericConstant::NumericConstant(std::int64_t numerator, std::int64_t denominator) 
     : numerator_(numerator), denominator_(denominator) {
-    if (denominator_ == 0) throw std::invalid_argument("Denominator cannot be zero");
-    
-    int g = std::gcd(numerator_, denominator_);
-    numerator_ /= g;
-    denominator_ /= g;
-    
+    if (denominator_ == 0) {
+        throw std::invalid_argument("NumericConstant: denominator cannot be zero");
+    }
+
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
+    }
+
+    const std::int64_t g = std::gcd(numerator_, denominator_);
+    if (g > 0) {
+        numerator_ /= g;
+        denominator_ /= g;
     }
 }
 
@@ -924,17 +970,23 @@ std::unique_ptr<Component> NumericConstant::clone() const {
 
 bool NumericConstant::is_grassmann_odd() const noexcept { return false; }
 
-int NumericConstant::get_numerator() const noexcept { return numerator_; }
-int NumericConstant::get_denominator() const noexcept { return denominator_; }
+std::int64_t NumericConstant::get_numerator() const noexcept { return numerator_; }
+std::int64_t NumericConstant::get_denominator() const noexcept { return denominator_; }
 
 void NumericConstant::multiply_by(const NumericConstant& other) noexcept {
-    numerator_ *= other.numerator_;
-    denominator_ *= other.denominator_;
-    
-    int g = std::gcd(numerator_, denominator_);
-    numerator_ /= g;
-    denominator_ /= g;
-    
+    if (numerator_ == 0 || other.numerator_ == 0) {
+        numerator_ = 0;
+        denominator_ = 1;
+        return;
+    }
+
+    // Предварительное крест-накрест сокращение на НОД до умножения исключает переполнение int64_t
+    const std::int64_t g1 = std::gcd(numerator_, other.denominator_);
+    const std::int64_t g2 = std::gcd(other.numerator_, denominator_);
+
+    numerator_ = (numerator_ / g1) * (other.numerator_ / g2);
+    denominator_ = (denominator_ / g2) * (other.denominator_ / g1);
+
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
@@ -950,17 +1002,55 @@ int NumericConstant::get_max_gauge_index() const noexcept {
     return 0;
 }
 
-void NumericConstant::multiply_by(int multiplier) noexcept {
-    numerator_ *= multiplier;
-    
-    int g = std::gcd(numerator_, denominator_);
-    numerator_ /= g;
+void NumericConstant::multiply_by(std::int64_t multiplier) noexcept {
+    if (numerator_ == 0 || multiplier == 0) {
+        numerator_ = 0;
+        denominator_ = 1;
+        return;
+    }
+    const std::int64_t g = std::gcd(multiplier, denominator_);
+    numerator_ *= (multiplier / g);
     denominator_ /= g;
-    
+}
+
+void NumericConstant::add(const NumericConstant& other) noexcept {
+    if (other.numerator_ == 0) {
+        return;
+    }
+    if (numerator_ == 0) {
+        numerator_ = other.numerator_;
+        denominator_ = other.denominator_;
+        return;
+    }
+
+    const std::int64_t g = std::gcd(denominator_, other.denominator_);
+    const std::int64_t left_scale = other.denominator_ / g;
+    const std::int64_t right_scale = denominator_ / g;
+
+    numerator_ = numerator_ * left_scale + other.numerator_ * right_scale;
+    denominator_ = denominator_ * left_scale;
+
+    if (numerator_ == 0) {
+        denominator_ = 1;
+        return;
+    }
+
+    const std::int64_t g_norm = std::gcd(numerator_, denominator_);
+    numerator_ /= g_norm;
+    denominator_ /= g_norm;
+
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
     }
+}
+
+NumericConstant NumericConstant::abs() const noexcept {
+    NumericConstant copy = *this;
+    if (copy.numerator_ < 0) {
+        copy.numerator_ = -copy.numerator_;
+    }
+    return copy;
 }
 
 bool NumericConstant::is_structurally_equal(const Component& other) const {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include <string>
@@ -420,7 +421,7 @@ private:
 // 9. Числовые константы и дроби (например, 1/128, 1/2, -1)
 class NumericConstant : public Component {
 public:
-    explicit NumericConstant(int numerator, int denominator = 1);
+    explicit NumericConstant(std::int64_t numerator, std::int64_t denominator = 1);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -428,17 +429,19 @@ public:
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
     void multiply_by(const NumericConstant& other) noexcept;
-    void multiply_by(int multiplier) noexcept; 
+    void multiply_by(std::int64_t multiplier) noexcept;
+    void add(const NumericConstant& other) noexcept;
+    [[nodiscard]] NumericConstant abs() const noexcept;
     
-    [[nodiscard]] int get_numerator() const noexcept;
-    [[nodiscard]] int get_denominator() const noexcept;
+    [[nodiscard]] std::int64_t get_numerator() const noexcept;
+    [[nodiscard]] std::int64_t get_denominator() const noexcept;
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
     void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
     [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
-    int numerator_;
-    int denominator_;
+    std::int64_t numerator_;
+    std::int64_t denominator_;
 };
 
 

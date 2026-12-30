@@ -95,15 +95,15 @@ std::unique_ptr<dg::core::Component> ExpressionParser::parse_component() {
 }
 
 std::unique_ptr<dg::core::NumericConstant> ExpressionParser::parse_numeric_constant() {
-    int sign = 1;
+    std::int64_t sign = 1;
     if (match(TokenType::Minus)) sign = -1;
     else if (match(TokenType::Plus)) sign = 1;
 
-    int numerator = sign * std::stoi(std::string(expect(TokenType::Number).value));
-    int denominator = 1;
+    std::int64_t numerator = sign * std::stoll(std::string(expect(TokenType::Number).value));
+    std::int64_t denominator = 1;
 
     if (match(TokenType::Slash)) {
-        denominator = std::stoi(std::string(expect(TokenType::Number).value));
+        denominator = std::stoll(std::string(expect(TokenType::Number).value));
     }
 
     return std::make_unique<dg::core::NumericConstant>(numerator, denominator);

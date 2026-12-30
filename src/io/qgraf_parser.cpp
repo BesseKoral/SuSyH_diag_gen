@@ -39,11 +39,11 @@ core::NumericConstant QgrafParser::parse_symmetry_factor(std::string_view factor
     try {
         if (slash_pos == std::string_view::npos) {
             // Целое число, например "1" или "-1"
-            return core::NumericConstant(std::stoi(std::string(factor_str)), 1);
+            return core::NumericConstant(std::stoll(std::string(factor_str)), 1);
         } else {
             // Дробь, например "1/2"
-            int num = std::stoi(std::string(factor_str.substr(0, slash_pos)));
-            int den = std::stoi(std::string(factor_str.substr(slash_pos + 1)));
+            std::int64_t num = std::stoll(std::string(factor_str.substr(0, slash_pos)));
+            std::int64_t den = std::stoll(std::string(factor_str.substr(slash_pos + 1)));
             return core::NumericConstant(num, den);
         }
     } catch (const std::exception& e) {

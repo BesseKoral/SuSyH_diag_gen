@@ -314,4 +314,80 @@ TEST(CoreItem1_4, ComplexConstantForwardsShiftsAndNullOperatorDoesNotCrash) {
     EXPECT_EQ((heavy_vertex_field.get_momentum_factors()), (std::vector<int>{2, 3, 3, 3, 5, 7}));
 }
 
+// ============================================================================
+// Пункт 1.5: 64-битный NumericConstant с пред-сокращением, исключения вместо
+//            std::abort() и грассманово-корректное равенство Expression
+// ============================================================================
+
+TEST(CoreItem1_5, NumericConstant64BitArithmeticCrossCancelsWithoutOverflow) {
+    using dg::core::NumericConstant;
+
+    EXPECT_THROW(NumericConstant(1, 0), std::invalid_argument);
+
+    NumericConstant neg_den(6, -15);
+    EXPECT_EQ(neg_den.get_numerator(), -2);
+    EXPECT_EQ(neg_den.get_denominator(), 5);
+    EXPECT_EQ(neg_den.abs().get_numerator(), 2);
+    EXPECT_EQ(neg_den.abs().get_denominator(), 5);
+
+    // 2^40 = 1099511627776: прямое умножение 2^40 * 3^25 переполнило бы int64_t без пред-сокращения!
+    constexpr std::int64_t two_pow_40 = (1LL << 40);
+    constexpr std::int64_t three_pow_25 = 847288609443LL;
+    NumericConstant a(two_pow_40, three_pow_25);
+    NumericConstant b(-three_pow_25, two_pow_40 * 2);
+    a.multiply_by(b);
+    EXPECT_EQ(a.get_numerator(), -1);
+    EXPECT_EQ(a.get_denominator(), 2);
+
+    // Сложение с большим общим множителем знаменателей и взаимным сокращением в ноль
+    NumericConstant x(1, two_pow_40);
+    NumericConstant y(3, two_pow_40);
+    x.add(y);
+    EXPECT_EQ(x.get_numerator(), 1);
+    EXPECT_EQ(x.get_denominator(), (1LL << 38));
+
+    x.add(NumericConstant(-1, (1LL << 38)));
+    EXPECT_EQ(x.get_numerator(), 0);
+    EXPECT_EQ(x.get_denominator(), 1);
+}
+
+TEST(CoreItem1_5, ConstructorsThrowInvalidArgumentInsteadOfAbortOnNegativeIndices) {
+    using namespace dg::core;
+
+    EXPECT_THROW(Field("F", 0, {}, -1, 0, 0), std::invalid_argument);
+    EXPECT_THROW(Field("F", 0, {}, 0, -2, 0), std::invalid_argument);
+    EXPECT_THROW(Operator("D", {}, -1, std::nullopt, std::nullopt, std::make_unique<Field>("V")), std::invalid_argument);
+    EXPECT_THROW(Operator("D", {}, 1, -1, std::nullopt, std::make_unique<Field>("V")), std::invalid_argument);
+    EXPECT_THROW(Operator("D", {}, 1, std::nullopt, -1, std::make_unique<Field>("V")), std::invalid_argument);
+    EXPECT_THROW(ReservedConstant('K', -1, 0), std::invalid_argument);
+    EXPECT_THROW(DeltaFunction('d', 1, -1, 2), std::invalid_argument);
+    EXPECT_THROW(DeltaFunction('d', 1, 1, -2), std::invalid_argument);
+}
+
+TEST(CoreItem1_5, ExpressionStructuralEqualityRespectsGrassmannAnticommutingOrder) {
+    // 1. Четные компоненты (генераторы T и поля F/V) свободно коммутируют
+    const dg::core::Expression even_a = dg::io::ExpressionParser("T^1_2^3*T^4_3^5*F#_1^2{6}*V_1^1{-3}", 1).parse_expression();
+    const dg::core::Expression even_b = dg::io::ExpressionParser("V_1^1{-3}*T^4_3^5*F#_1^2{6}*T^1_2^3", 1).parse_expression();
+    EXPECT_TRUE(even_a.is_structurally_equal(even_b));
+
+    // 2. Четные компоненты могут свободно проходить сквозь нечетные, если порядок нечетных сохранен
+    const dg::core::Expression mixed_a = dg::io::ExpressionParser("T^1_2^3*C|#_1^1{6}*V_1^2{-3}*C_1^3{-2}", 1).parse_expression();
+    const dg::core::Expression mixed_b = dg::io::ExpressionParser("V_1^2{-3}*C|#_1^1{6}*T^1_2^3*C_1^3{-2}", 1).parse_expression();
+    EXPECT_TRUE(mixed_a.is_structurally_equal(mixed_b));
+
+    // 3. Перестановка двух антикоммутирующих духов C|# и C меняет знак -> AST НЕ равны!
+    const dg::core::Expression ghost_swapped = dg::io::ExpressionParser("T^1_2^3*C_1^3{-2}*V_1^2{-3}*C|#_1^1{6}", 1).parse_expression();
+    EXPECT_FALSE(mixed_a.is_structurally_equal(ghost_swapped));
+
+    // 4. Перестановка двух нечетных операторных факторов D#(D{^1}(V)) и D{_1}(V) -> AST НЕ равны!
+    const dg::core::Expression op_a = dg::io::ExpressionParser("D#_1(D_1{^1}(V_1^1{6}))*D_1{_1}(V_1^3{-2})", 1).parse_expression();
+    const dg::core::Expression op_b = dg::io::ExpressionParser("D_1{_1}(V_1^3{-2})*D#_1(D_1{^1}(V_1^1{6}))", 1).parse_expression();
+    EXPECT_FALSE(op_a.is_structurally_equal(op_b));
+
+    // 5. Свернутые квадратичные D^2 / D#^2 сохраняют четность -> D_1(V) * D#_2(V) четны и коммутируют!
+    const dg::core::Expression d2_a = dg::io::ExpressionParser("D_1(V_1^1{6})*D#_2(V_2^2{-3})", 1).parse_expression();
+    const dg::core::Expression d2_b = dg::io::ExpressionParser("D#_2(V_2^2{-3})*D_1(V_1^1{6})", 1).parse_expression();
+    EXPECT_TRUE(d2_a.is_structurally_equal(d2_b));
+}
+
 } // namespace

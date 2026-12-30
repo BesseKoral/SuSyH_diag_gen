@@ -1,31 +1,51 @@
-# Используем абсолютные пути от корня проекта, чтобы избежать путаницы
-add_executable(run_tests 
-    test_main.cpp 
-    ${CMAKE_SOURCE_DIR}/src/core/dictionaries.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/entities.cpp
-    ${CMAKE_SOURCE_DIR}/src/io/lexer.cpp
-    ${CMAKE_SOURCE_DIR}/src/io/theory_parser.cpp
-    ${CMAKE_SOURCE_DIR}/src/adapter/qgraf_runner.cpp
-    ${CMAKE_SOURCE_DIR}/src/io/qgraf_parser.cpp
-    ${CMAKE_SOURCE_DIR}/src/processor/manipulator.cpp # <--- ДОБАВЛЕНО
+find_package(GTest CONFIG QUIET)
+if(NOT GTest_FOUND)
+    find_package(GTest QUIET)
+endif()
+if(NOT GTest_FOUND)
+    include(FetchContent)
+    FetchContent_Declare(
+        googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
+    )
+    FetchContent_MakeAvailable(googletest)
+endif()
+
+include(GoogleTest)
+
+# Основной автоматический тестовый раннер (GoogleTest + CTest)
+add_executable(dg_tests
+    test_environment_baseline.cpp
 )
 
-# Указываем, где искать заголовки
-target_include_directories(run_tests PRIVATE 
-    ${CMAKE_SOURCE_DIR}/src/core
-    ${CMAKE_SOURCE_DIR}/src/io
-    ${CMAKE_SOURCE_DIR}/src/adapter
-    ${CMAKE_SOURCE_DIR}/src/processor # <--- ДОБАВЛЕНО
+target_include_directories(dg_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-# Смягченные флаги: проверяем код на адекватность, но без фанатизма
-target_compile_options(run_tests PRIVATE 
-    -Wall 
-    -Wextra 
-    -Wpedantic
+target_compile_definitions(dg_tests PRIVATE
+    DG_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    DG_DEFAULT_QGRAF_EXECUTABLE="${DG_QGRAF_EXECUTABLE}"
 )
 
-# Линкуем только твою библиотеку dg_core
-target_link_libraries(run_tests PRIVATE dg_core)
+target_link_libraries(dg_tests PRIVATE
+    dg_core
+    GTest::gtest_main
+    dg_compile_options
+)
 
-add_test(NAME SimpleCoreTests COMMAND run_tests)
+gtest_discover_tests(dg_tests)
+
+# Вспомогательный ручной стенд-песочница (без повторной компиляции исходников src/)
+add_executable(dg_sandbox
+    test_main.cpp
+)
+
+target_compile_definitions(dg_sandbox PRIVATE
+    DG_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    DG_DEFAULT_QGRAF_EXECUTABLE="${DG_QGRAF_EXECUTABLE}"
+)
+
+target_link_libraries(dg_sandbox PRIVATE
+    dg_core
+    dg_compile_options
+)

@@ -1,14 +1,15 @@
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <filesystem>
 #include <string>
 #include <chrono>
 
-#include "theory_parser.h"
-#include "qgraf_runner.h"
-#include "qgraf_parser.h"
-#include "manipulator.h"
-#include "entities.h"
+#include "io/theory_parser.h"
+#include "adapter/qgraf_runner.h"
+#include "io/qgraf_parser.h"
+#include "processor/manipulator.h"
+#include "core/entities.h"
 
 std::string component_to_string(const dg::core::Component* comp) {
     using namespace dg::core;
@@ -79,9 +80,17 @@ std::string expression_to_string(const dg::core::Expression& expr) {
 
 int main() {
     try {
-        std::filesystem::path qgraf_bin_dir = "/home/korkal/programming/Science/qgraf-3.6.10/";
-        std::filesystem::path qgraf_files_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/debug_qgraf_files/";
-        std::filesystem::path progon_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/Test_progon/";
+        const char* env_qgraf_dir = std::getenv("DG_QGRAF_DIR");
+        std::filesystem::path qgraf_bin_dir = (env_qgraf_dir != nullptr)
+            ? std::filesystem::path(env_qgraf_dir)
+            : std::filesystem::path("/home/korkal/programming/Science/qgraf-3.6.10/");
+#ifdef DG_TEST_DATA_DIR
+        std::filesystem::path tests_root = std::filesystem::path(DG_TEST_DATA_DIR);
+#else
+        std::filesystem::path tests_root = std::filesystem::current_path() / "tests";
+#endif
+        std::filesystem::path qgraf_files_dir = tests_root / "debug_qgraf_files";
+        std::filesystem::path progon_dir = tests_root / "Test_progon";
         
         std::filesystem::create_directories(qgraf_files_dir);
         std::filesystem::create_directories(progon_dir);

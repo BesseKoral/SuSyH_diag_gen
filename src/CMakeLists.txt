@@ -1,6 +1,6 @@
 set(DG_SOURCES
     api/generator.cpp
-    core/dictionaries.cpp   # <--- ДОБАВИТЬ СЮДА
+    core/dictionaries.cpp
     core/entities.cpp
     io/lexer.cpp
     io/theory_parser.cpp
@@ -11,20 +11,10 @@ set(DG_SOURCES
 
 add_library(dg_core STATIC ${DG_SOURCES})
 
-target_compile_options(dg_core PRIVATE
-    -Wall                  
-    -Wextra                 
-    -Wpedantic              
-    -Werror                 
-    -Wshadow                
-    -Wconversion            
-    -Wsign-conversion       
-    -Wcast-align            
-    -Wunused                
-    -Wnull-dereference      
-    -Wformat=2              
+target_include_directories(dg_core
+    PUBLIC
+        ${PROJECT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-# Делаем текущую папку (src/) публичной для всех, кто линкует dg_core.
-# Теперь инклуды будут работать как #include "core/entities.h"
-target_include_directories(dg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(dg_core PRIVATE dg_compile_options)

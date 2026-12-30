@@ -8,75 +8,9 @@
 #include "io/theory_parser.h"
 #include "adapter/qgraf_runner.h"
 #include "io/qgraf_parser.h"
+#include "io/serializer.h"
 #include "processor/manipulator.h"
 #include "core/entities.h"
-
-std::string component_to_string(const dg::core::Component* comp) {
-    using namespace dg::core;
-    if (!comp) return "";
-
-    auto type = comp->get_type();
-    std::string res;
-
-    if (type == ComponentType::NumericConstant) {
-        auto* nc = static_cast<const NumericConstant*>(comp);
-        if (nc->get_denominator() == 1) return std::to_string(nc->get_numerator());
-        return std::to_string(nc->get_numerator()) + "/" + std::to_string(nc->get_denominator());
-    } 
-    else if (type == ComponentType::Constant) {
-        auto* cc = static_cast<const Constant*>(comp);
-        res += cc->get_letter();
-        if (cc->get_power() != 1) res += "^" + std::to_string(cc->get_power());
-        return res;
-    }
-    else if (type == ComponentType::Field) {
-        auto* f = static_cast<const Field*>(comp);
-        if (f->get_qgraf_id().has_value()) res += "[" + std::to_string(f->get_qgraf_id().value()) + "]";
-        res += f->get_letter();
-        for (char c : f->get_conjugations()) res += c;
-        if (f->get_point() != 0) res += "_" + std::to_string(f->get_point());
-        if (f->get_gauge_index() != 0) res += "^" + std::to_string(f->get_gauge_index());
-        if (f->get_momentum_value() != 0) res += "{" + std::to_string(f->get_momentum_value()) + "}";
-        return res;
-    }
-    else if (type == ComponentType::Operator) {
-        auto* op = static_cast<const Operator*>(comp);
-        res += op->get_letter();
-        for (char c : op->get_conjugations()) res += c;
-        if (op->get_point() != 0) res += "_" + std::to_string(op->get_point());
-        if (op->get_spinor_down().has_value()) res += "{_" + std::to_string(op->get_spinor_down().value()) + "}";
-        if (op->get_spinor_up().has_value()) res += "{^" + std::to_string(op->get_spinor_up().value()) + "}";
-        res += "(" + component_to_string(op->get_argument()) + ")";
-        return res;
-    }
-    else if (type == ComponentType::Generator) {
-        auto* g = static_cast<const Generator*>(comp);
-        res += g->get_letter();
-        for (char c : g->get_conjugations()) res += c;
-        for (const auto& idx : g->get_indices()) {
-            res += (idx.is_up ? "^" : "_") + std::to_string(idx.value);
-        }
-        return res;
-    }
-    else if (type == ComponentType::ReservedConstant) {
-        auto* rc = static_cast<const ReservedConstant*>(comp);
-        res += rc->get_letter();
-        if (rc->get_number() != 0) res += std::to_string(rc->get_number());
-        if (rc->get_momentum_value() != 0) res += "{" + std::to_string(rc->get_momentum_value()) + "}";
-        return res;
-    }
-    return "[UNPRINTABLE_COMPONENT]";
-}
-
-std::string expression_to_string(const dg::core::Expression& expr) {
-    std::string res;
-    const auto& comps = expr.get_components();
-    for (size_t i = 0; i < comps.size(); ++i) {
-        res += component_to_string(comps[i].get());
-        if (i + 1 < comps.size()) res += "*";
-    }
-    return res;
-}
 
 int main() {
     try {
@@ -84,17 +18,12 @@ int main() {
         std::filesystem::path qgraf_bin_dir = (env_qgraf_dir != nullptr)
             ? std::filesystem::path(env_qgraf_dir)
             : std::filesystem::path("/home/korkal/programming/Science/qgraf-3.6.10/");
-#ifdef DG_TEST_DATA_DIR
-        std::filesystem::path tests_root = std::filesystem::path(DG_TEST_DATA_DIR);
-#else
-        std::filesystem::path tests_root = std::filesystem::current_path() / "tests";
-#endif
-        std::filesystem::path qgraf_files_dir = tests_root / "debug_qgraf_files";
-        std::filesystem::path progon_dir = tests_root / "Test_progon";
-        
+
+        // Изолируем рабочую папку песочницы вне дерева исходников Git
+        const std::filesystem::path sandbox_root = std::filesystem::temp_directory_path() / "dg_sandbox";
+        const std::filesystem::path qgraf_files_dir = sandbox_root / "qgraf_workspace";
+        const std::filesystem::path progon_file = sandbox_root / "progon.txt";
         std::filesystem::create_directories(qgraf_files_dir);
-        std::filesystem::create_directories(progon_dir);
-        std::filesystem::path progon_file = progon_dir / "progon.txt";
 
         std::string raw_theory = 
             "Type:\nF#_1^1{-1}*F_1^1{1}\nOption:\nLoops:\n2\nOrder:\n4\nPropagators:\n"
@@ -152,7 +81,7 @@ int main() {
             int count = 1;
             for (const auto& term : diag.terms) {
                 out << "  " << diag.name << "_term_" << count++ << ":\n";
-                out << "  " << expression_to_string(term) << "\n\n";
+                out << "  " << dg::io::Serializer::to_string(term) << "\n\n";
                 total_terms++;
             }
             out << "--------------------------------------------------\n";

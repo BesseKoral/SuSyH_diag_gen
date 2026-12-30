@@ -177,12 +177,12 @@ classDiagram
 9. **`std::abort()` в конструкторах библиотечных классов**:
    Конструкторы `Field` (`entities.cpp:239`), `Operator` (`entities.cpp:387`), `ReservedConstant` (`entities.cpp:577`), `DeltaFunction` (`entities.cpp:652`) вызывают `std::abort()` при отрицательных аргументах вместо выброса `std::invalid_argument`. Для встраиваемой API-библиотеки аварийное убийство хост-процесса недопустимо.
 10. **Дублирование кода и мертвые структуры**:
-    - В конструкторе `Field::Field` (`entities.cpp:230-261`) вручную продублирован цикл разложения на простые множители вместо вызова уже существующей функции `factorize_momentum(momentum_val_)` (`entities.cpp:30`).
+    - В конструкторе `Field::Field` (`entities.cpp:230-261`) вручную продублирован цикл разложения на простые множители вместо вызова уже существующей функции `factorize_momentum(momentum_val_)` (`entities.cpp:32`).
     - Структура `SyntaxTraits` в `dictionaries.h` и метод `OperatorTraits::supports_spinor_indices` нигде в проекте не вызываются (даже `Lexer` не подключает `dictionaries.h`).
 11. **Риск разыменования `nullptr` в `Expression::clone_without_operators()` (`entities.cpp:88-102`) и `extract_bare_fields()` (`entities.cpp:105-123`)**:
     В отличие от `get_all_fields_mut()` (`entities.cpp:210-224`), при спуске по `Operator::get_argument()` не проверяется `current != nullptr`, хотя `Operator::extract_argument()` (`entities.cpp:435`) штатно оставляет внутри оператора `nullptr`. Кроме того, `clone_without_operators()` сейчас нигде не используется.
 12. **Отсутствие дедупликации сопряжений в конструкторах**:
-    Конструктор `Field::Field` (`entities.cpp:245`) делает `std::sort`, но не `std::unique` (запись `F##` сохранит два `'#'`), хотя `Field::add_conjugation` (`entities.cpp:295`) гарантирует уникальность символов; конструкторы `Operator` и `Generator` вообще не сортируют и не дедуплицируют `conjugations_`.
+    Конструктор `Field::Field` (`entities.cpp:247`) делает `std::sort`, но не `std::unique` (запись `F##` сохранит два `'#'`), хотя `Field::add_conjugation` (`entities.cpp:295`) гарантирует уникальность символов; конструкторы `Operator` и `Generator` вообще не сортируют и не дедуплицируют `conjugations_`.
 13. **Заглушки `shift_indices` и `get_max_gauge_index` в `ComplexConstant` (`entities.cpp:740-745`)**:
     Оба метода ничего не делают и возвращают `0`, не пробрасывая вызовы во вложенные `Component` внутри векторов `MathToken`.
 14. **Неиспользуемый массив `momentum_factors_` и отсутствие привязки `ReservedConstant` к вершине**:

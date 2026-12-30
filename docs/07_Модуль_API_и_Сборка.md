@@ -93,7 +93,7 @@ flowchart LR
    std::filesystem::path qgraf_files_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/debug_qgraf_files/";
    std::filesystem::path progon_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/Test_progon/";
    ```
-   При запуске на другой машине или из другой папки тест упадет. Путь к QGRAF должен браться из переменной окружения (`DG_QGRAF_DIR`) или CMake-опции, а пути к тестовым данным — относительно `CMAKE_CURRENT_SOURCE_DIR` / `PROJECT_SOURCE_DIR`.
+   При запуске на другой машине или из другой папки тест упадет. Путь к QGRAF должен определяться каскадно (`DG_QGRAF_EXECUTABLE` $\to$ поиск `qgraf` в системном `PATH` $\to$ CMake-опция, без необходимости хранить внешний `form.sty`), а пути к тестовым данным — относительно `CMAKE_CURRENT_SOURCE_DIR` / `PROJECT_SOURCE_DIR`. Поскольку лицензия QGRAF запрещает редистрибуцию бинарника и исходников QGRAF в нашем репозитории и публичном CI, модульные и 2-петлевые регрессионные тесты `Manipulator` должны работать автономно на фикстуре `output.txt`, а интеграционный тест `QgrafRunner` — пропускаться (`SKIPPED`), если `qgraf` локально не установлен (подробная схема поставки и `scripts/setup_qgraf.sh` описана в [[09_Лицензия_версии_и_поставка_Qgraf]]).
 4. **Отсутствие автоматических проверок (assertions) в `ctest`**:
    `add_test(NAME SimpleCoreTests COMMAND run_tests)` считает тест пройденным, просто если программа не выбросила исключение (`return 0`), даже когда она сгенерировала 78 неверных слагаемых вместо 306 эталонных! При этом в репозитории **уже лежит идеальный эталон** `tests/Test_progon/2 петли SQCD (1).txt`, по которому можно автоматически сверять количество слагаемых, коэффициенты и структуру каждой диаграммы.
 5. **Пустая единица трансляции `src/api/generator.cpp` (0 байт) под `-Wpedantic -Werror`**:
@@ -108,5 +108,6 @@ flowchart LR
 - [ ] Реализовать `dg::io::Serializer` для всех 9 типов `Component` (с Round-Trip тестами)
 - [ ] Спроектировать и заполнить `include/diagram_generator/models.h`, `include/diagram_generator/generator.h` и `src/api/generator.cpp`
 - [ ] Убрать повторную компиляцию `src/**/*.cpp` из `tests/CMakeLists.txt` и настроить `target_include_directories` на `include/`
-- [ ] Убрать захардкоженные пути `/home/korkal/...` из тестов
-- [ ] Написать модульные тесты (на `Core`, `Lexer`/`TheoryParser`, `QgrafParser`, `Manipulator` без вызова внешнего бинарника QGRAF — на готовом `tests/debug_qgraf_files/output.txt`!) и интеграционный регрессионный тест сверки с эталоном `2 петли SQCD (1).txt`
+- [ ] Убрать захардкоженные пути `/home/korkal/...` из тестов и удалить из репозитория копию авторского `tests/debug_qgraf_files/form.sty`
+- [ ] Написать автономные модульные и регрессионные тесты без вызова внешнего бинарника QGRAF (на готовом `tests/debug_qgraf_files/output.txt` со сверкой против эталона `2 петли SQCD (1).txt`), а живой тест `QgrafRunner` запускать условно при наличии локального `qgraf`
+- [ ] Добавить `scripts/setup_qgraf.sh` для локальной установки/компиляции `stable`-версии QGRAF пользователем и оформить лицензионное уведомление в `LICENSE` / `README.md` (см. [[09_Лицензия_версии_и_поставка_Qgraf]])

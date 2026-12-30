@@ -110,6 +110,60 @@ TEST(ProcessorItem4_1, TheoryOrderFiltersVertexCombinationsByCouplingPower) {
     EXPECT_TRUE(res_o5.empty());
 }
 
+TEST(ProcessorItem4_1, ExplicitOrderZeroFiltersOutHigherCouplingBranchesWhileOmittedOrderKeepsAll) {
+    const std::string base_body =
+        "Type:\nF#_1^1{-1}*F_1_1{1}\nLoops:\n1\n"
+        "Propagators:\n"
+        "V_1^1{1}*V_2^1{1}\n2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}\n"
+        "F#_1^1{1}*F_2^1{1}\n-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n"
+        "1/6*i*e^0*y^1^2^3*F_1_1{6}*F_1_2{-3}*F_1_3{-2}\n"
+        "1/6*i*e^0*y#_1_2_3*F#_1^1{6}*F#_1^2{-3}*F#_1^3{-2}\n"
+        "1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+
+    // Две диаграммы QGRAF: d1 (юкавский пузырь e^0) и d2 (калибровочная радуга e^2)
+    const auto qgraf_diags = dg::io::QgrafParser(
+        "*--#[ d1:\n1/2\n"
+        "*vx(F_c(-1), F_c(1), F_c(2))\n"
+        "*vx(F(-3), F(1), F(2))\n"
+        "*--#] d1:\n"
+        "*--#[ d2:\n1\n"
+        "*vx(F_c(-1), V(1), F(2))\n"
+        "*vx(F_c(2), V(1), F(-3))\n"
+        "*--#] d2:\n"
+        "# QGRAF_END\n"
+    ).parse();
+
+    dg::processor::Manipulator manipulator;
+
+    // 1. Явный Order: 0 -> выживает только d1 (порядок e^0), калибровочная d2 (e^2) отброшена!
+    const dg::core::Theory explicit_zero = dg::io::TheoryParser(
+        "Order:\n0\n" + base_body
+    ).parse();
+    ASSERT_TRUE(explicit_zero.has_order);
+    const auto res_o0 = manipulator.process(explicit_zero, qgraf_diags);
+    ASSERT_EQ(res_o0.size(), 1U);
+    EXPECT_EQ(res_o0[0].name, "d1");
+    for (const auto& term : res_o0[0].terms) {
+        const std::string printed = dg::io::Serializer::to_string(term);
+        EXPECT_EQ(printed.find("*e"), std::string::npos) << printed;
+    }
+
+    // 2. Отсутствие секции Order: (has_order == false, order == 0) -> фильтр отключен, выживают обе (d1 и d2)
+    const dg::core::Theory omitted_order = dg::io::TheoryParser(base_body).parse();
+    ASSERT_FALSE(omitted_order.has_order);
+    const auto res_all = manipulator.process(omitted_order, qgraf_diags);
+    EXPECT_EQ(res_all.size(), 2U);
+
+    // 3. Явный Order: 2 -> выживает только калибровочная d2
+    const dg::core::Theory explicit_two = dg::io::TheoryParser(
+        "Order:\n2\n" + base_body
+    ).parse();
+    const auto res_o2 = manipulator.process(explicit_two, qgraf_diags);
+    ASSERT_EQ(res_o2.size(), 1U);
+    EXPECT_EQ(res_o2[0].name, "d2");
+}
+
 // ============================================================================
 // Пункт 4.2: Привязка внешних линий apply_external_kinematics, порядок |qgraf_id|
 //            и защита от дуальной инверсии импульсов

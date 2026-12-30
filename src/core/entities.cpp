@@ -494,14 +494,14 @@ std::unique_ptr<Component> Operator::clone() const {
 }
 
 bool Operator::is_grassmann_odd() const noexcept {
-    bool arg_odd = argument_ ? argument_->is_grassmann_odd() : false;
-    
-    // Если есть хотя бы один спинорный индекс, это одинарный D (меняет четность).
-    // Если индексов нет - это D^2 (не меняет четность).
-    bool is_single_operator = spinor_index_down_.has_value() || spinor_index_up_.has_value();
-    
+    const bool arg_odd = argument_ ? argument_->is_grassmann_odd() : false;
+
+    // Нечетное число свободных спинорных индексов (1: {_a} или {^a}) меняет четность;
+    // четное число (0: D^2/D#^2 или 2: биспинор {_a^b}) сохраняет четность аргумента.
+    const bool is_odd_operator = (spinor_index_down_.has_value() != spinor_index_up_.has_value());
+
     // XOR логика:
-    return is_single_operator != arg_odd; 
+    return is_odd_operator != arg_odd;
 }
 
 const Component* Operator::get_argument() const noexcept { return argument_.get(); }

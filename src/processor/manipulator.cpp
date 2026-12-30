@@ -130,7 +130,7 @@ MatchedDiagram Manipulator::match_and_branch(
             branch.theory_indices.push_back(candidates[i][indices[i]].second);
         }
 
-        if (theory.order <= 0 || branch_order == theory.order) {
+        if ((!theory.has_order && theory.order <= 0) || branch_order == theory.order) {
             matched.branches.push_back(std::move(branch));
         }
 

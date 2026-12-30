@@ -418,6 +418,30 @@ TEST(CoreItem1_6, OperatorGrassmannParityXorRulesAcrossBosonsGhostsAndDelta) {
     // D(C) -> odd (четный D^2 XOR нечетный дух = нечетная комбинация!)
     const auto d2_ghost = dg::io::ExpressionParser("D_1(C_1^1{6})", 1).parse_expression();
     EXPECT_TRUE(d2_ghost.get_components()[0]->is_grassmann_odd());
+
+    // D{_1^2}(V) и D{^2_1}(V) -> even (биспинор с двумя спинорными индексами эквивалентен D{_1}(D#{^1}(V)))
+    const auto d_bispinor_v = dg::io::ExpressionParser("D_1{_1^2}(V_1^1{6})", 1).parse_expression();
+    EXPECT_FALSE(d_bispinor_v.get_components()[0]->is_grassmann_odd());
+
+    const auto d_bispinor_rev_v = dg::io::ExpressionParser("D_1{^2_1}(V_1^1{6})", 1).parse_expression();
+    EXPECT_FALSE(d_bispinor_rev_v.get_components()[0]->is_grassmann_odd());
+
+    const auto d_nested_pair_v = dg::io::ExpressionParser("D_1{_1}(D#_1{^1}(V_1^1{6}))", 1).parse_expression();
+    EXPECT_FALSE(d_nested_pair_v.get_components()[0]->is_grassmann_odd());
+
+    // D{_1^2}(C) -> odd (четный биспинор XOR нечетный дух = нечетная комбинация!)
+    const auto d_bispinor_c = dg::io::ExpressionParser("D_1{_1^2}(C_1^1{6})", 1).parse_expression();
+    EXPECT_TRUE(d_bispinor_c.get_components()[0]->is_grassmann_odd());
+
+    // Четный D_1{_1^2}(V) свободно коммутирует с нечетным D_2{_3}(V),
+    // а нечетный D_1{_1^2}(C) антикоммутирует с C
+    const auto bisp_comm_a = dg::io::ExpressionParser("D_1{_1^2}(V_1^1{6})*D_2{_3}(V_2^2{-3})", 1).parse_expression();
+    const auto bisp_comm_b = dg::io::ExpressionParser("D_2{_3}(V_2^2{-3})*D_1{_1^2}(V_1^1{6})", 1).parse_expression();
+    EXPECT_TRUE(bisp_comm_a.is_structurally_equal(bisp_comm_b));
+
+    const auto bisp_anti_a = dg::io::ExpressionParser("D_1{_1^2}(C_1^1{6})*C_2^2{-2}", 1).parse_expression();
+    const auto bisp_anti_b = dg::io::ExpressionParser("C_2^2{-2}*D_1{_1^2}(C_1^1{6})", 1).parse_expression();
+    EXPECT_FALSE(bisp_anti_a.is_structurally_equal(bisp_anti_b));
 }
 
 TEST(CoreItem1_6, DeepCopyIsolationForExpressionOperatorAndComplexConstant) {

@@ -46,6 +46,7 @@ gtest_discover_tests(dg_tests)
 #    БЕЗ dg_internal_headers — доказывает отсутствие утечки внутренних заголовков src/!)
 add_executable(dg_public_api_tests
     integration/test_public_api.cpp
+    integration/test_toy_theories.cpp
 )
 
 target_include_directories(dg_public_api_tests PRIVATE

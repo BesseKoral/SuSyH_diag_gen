@@ -23,10 +23,10 @@ std::vector<MatchedDiagram> Manipulator::process(
 
         for (auto& branch : matched.branches) {
             apply_index_shifts(branch);
-            apply_external_kinematics(branch, theory);
 
             auto permuted_branches = generate_permutations(branch);
             for (auto& p_branch : permuted_branches) {
+                apply_external_kinematics(p_branch, theory);
                 core::Expression final_term = finalize_expression(p_branch, matched.symmetry_factor);
                 const auto* nc = static_cast<const core::NumericConstant*>(final_term.get_components()[0].get());
                 if (nc->get_numerator() != 0) {

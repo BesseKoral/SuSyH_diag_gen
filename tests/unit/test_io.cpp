@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+#include <string>
+
 #include "io/lexer.h"
+#include "io/theory_parser.h"
 
 namespace {
 
@@ -57,6 +61,123 @@ TEST(IoItem2_1, LexerHandlesTrailingWhitespaceAndUnknownSymbolsCleanly) {
     EXPECT_EQ(unk.type, TokenType::Unknown);
     EXPECT_EQ(unk.value, "@");
     EXPECT_TRUE(unk_lexer.is_end());
+}
+
+// ============================================================================
+// Пункт 2.2: Строгая грамматика ExpressionParser и TheoryParser
+// ============================================================================
+
+TEST(IoItem2_2, ExpressionParserRequiresMandatoryAsteriskAndRejectsFieldPowerInBraces) {
+    using dg::io::ExpressionParser;
+
+    // Пропущена '*' перед хвостовой цифрой '3' (баг B-18 + B-25) -> обязана бросаться ошибка!
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F_1^1{1}3", 1).parse_expression()), std::runtime_error);
+    // Пропущена '*' между двумя полями
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F#_1^1{-1} F_1^1{1}", 1).parse_expression()), std::runtime_error);
+    // Висящая '*' в конце строки
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F#_1^1{-1}*", 1).parse_expression()), std::runtime_error);
+    // Пустая строка
+    EXPECT_THROW(static_cast<void>(ExpressionParser("   ", 1).parse_expression()), std::runtime_error);
+    // Запрещена степень внутри фигурных скобок импульса поля F{1^-2}
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F_1^1{1^-2}", 1).parse_expression()), std::runtime_error);
+}
+
+TEST(IoItem2_2, ExpressionParserSupportsSpinorOrderUnaryPlusAndMultiDigitDeltaPoints) {
+    using namespace dg::core;
+    using dg::io::ExpressionParser;
+
+    // Произвольный порядок {_1^2} и {^2_1} у оператора D
+    const Expression op_down_up = ExpressionParser("D_1{_1^2}(V_1^1{6})", 1).parse_expression();
+    const Expression op_up_down = ExpressionParser("D_1{^2_1}(V_1^1{6})", 1).parse_expression();
+    EXPECT_TRUE(op_down_up.is_structurally_equal(op_up_down));
+    EXPECT_THROW(static_cast<void>(ExpressionParser("D_1{}(V_1^1{6})", 1).parse_expression()), std::runtime_error);
+
+    // Унарный '+' в импульсе I{+1^+2} и пустые скобки K1{} в сложных константах
+    const Expression mom_plus = ExpressionParser("I{+1^+2}*<K1{}+I{1^2}>/<K2{}>", 1).parse_expression();
+    ASSERT_EQ(mom_plus.get_components().size(), 2U);
+    const auto* mom = static_cast<const Momentum*>(mom_plus.get_components()[0].get());
+    EXPECT_EQ(mom->get_momentum_value(), 1);
+    EXPECT_EQ(mom->get_power(), 2);
+
+    // Многозначные точки дельта-функции через запятую {1,10} и {10,12}, наряду со стандартным {12}
+    const Expression deltas = ExpressionParser("d_{1}{12}*d_{1}{1,10}*d_{-3}{10,12}", 1).parse_expression();
+    ASSERT_EQ(deltas.get_components().size(), 3U);
+    const auto* d0 = static_cast<const DeltaFunction*>(deltas.get_components()[0].get());
+    const auto* d1 = static_cast<const DeltaFunction*>(deltas.get_components()[1].get());
+    const auto* d2 = static_cast<const DeltaFunction*>(deltas.get_components()[2].get());
+    EXPECT_EQ(d0->get_point1(), 1U);
+    EXPECT_EQ(d0->get_point2(), 2U);
+    EXPECT_EQ(d1->get_point1(), 1U);
+    EXPECT_EQ(d1->get_point2(), 10U);
+    EXPECT_EQ(d2->get_point1(), 10U);
+    EXPECT_EQ(d2->get_point2(), 12U);
+
+    // Трехзначное {110} без запятой неоднозначно -> должно отвергаться
+    EXPECT_THROW(static_cast<void>(ExpressionParser("d_{1}{110}", 1).parse_expression()), std::runtime_error);
+}
+
+TEST(IoItem2_2, TheoryParserPreservesRawHostFilterAndRejectsMalformedSections) {
+    using dg::io::TheoryParser;
+
+    // Реальный транзитный FilterS из исходного ТЗ с хвостовым параметром '3' без '*' обязан сохраниться без падения!
+    const std::string valid_with_raw_filter =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\n"
+        "FilterS:\nF#_1^1{6}*V_6^1{-5}3\n"
+        "Option:\nYukawa\n"
+        "Loops:\n2\nOrder:\n4\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+
+    const dg::core::Theory parsed = TheoryParser(valid_with_raw_filter).parse();
+    ASSERT_TRUE(parsed.raw_filter_s.has_value());
+    ASSERT_EQ(parsed.raw_filter_s->size(), 1U);
+    EXPECT_EQ(parsed.raw_filter_s->front(), "F#_1^1{6}*V_6^1{-5}3");
+    EXPECT_FALSE(parsed.raw_filter_h.has_value());
+    ASSERT_EQ(parsed.options.size(), 1U);
+    EXPECT_EQ(parsed.options.front(), "Yukawa");
+
+    // 1. Пустой файл
+    EXPECT_THROW(static_cast<void>(TheoryParser("  \n\t ").parse()), std::runtime_error);
+
+    // 2. Опечатка в заголовке секции (Vertices: вместо Vertexes:)
+    const std::string typo_vertices =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertices:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+    EXPECT_THROW(static_cast<void>(TheoryParser(typo_vertices).parse()), std::runtime_error);
+
+    // 3. Мусорный хвост в Loops ("2abc") и отрицательный Order ("-1")
+    const std::string garbage_loops =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n2abc\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+    EXPECT_THROW(static_cast<void>(TheoryParser(garbage_loops).parse()), std::runtime_error);
+
+    const std::string negative_order =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n2\nOrder:\n-1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+    EXPECT_THROW(static_cast<void>(TheoryParser(negative_order).parse()), std::runtime_error);
+
+    // 4. Одновременное присутствие FilterS: и FilterH:
+    const std::string both_filters =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nFilterS:\nF_1^1{1}\nFilterH:\nF_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+    EXPECT_THROW(static_cast<void>(TheoryParser(both_filters).parse()), std::runtime_error);
+
+    // 5. Нечетное число строк в Propagators:
+    const std::string odd_propagators =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+    EXPECT_THROW(static_cast<void>(TheoryParser(odd_propagators).parse()), std::runtime_error);
+
+    // 6. Отсутствие обязательной секции Vertexes:
+    const std::string missing_vertexes =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n";
+    EXPECT_THROW(static_cast<void>(TheoryParser(missing_vertexes).parse()), std::runtime_error);
 }
 
 } // namespace

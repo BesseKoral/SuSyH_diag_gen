@@ -21,6 +21,7 @@ std::string to_string(TokenType type) {
         case TokenType::Hash: return "#";
         case TokenType::Minus: return "-";
         case TokenType::Plus: return "+";
+        case TokenType::Comma: return ",";
         case TokenType::EndOfExpression: return "EOF";
         case TokenType::Unknown: return "Unknown";
         default: return "Invalid";
@@ -154,6 +155,7 @@ Token Lexer::get_next_token() {
         case '#': return make_token(TokenType::Hash, 1);
         case '-': return make_token(TokenType::Minus, 1);
         case '+': return make_token(TokenType::Plus, 1);
+        case ',': return make_token(TokenType::Comma, 1);
         default:  return make_token(TokenType::Unknown, 1);
     }
 }

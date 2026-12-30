@@ -25,6 +25,7 @@ enum class TokenType {
     Hash,           // #
     Minus,          // -
     Plus,           // +
+    Comma,          // ,
 
     EndOfExpression, // Конец переданной строки
     Unknown         

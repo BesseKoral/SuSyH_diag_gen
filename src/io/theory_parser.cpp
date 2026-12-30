@@ -1,4 +1,5 @@
 #include "theory_parser.h"
+#include <limits>
 #include <stdexcept>
 #include <iostream>
 
@@ -37,26 +38,30 @@ int ExpressionParser::parse_momentum_block() {
     else if (match(TokenType::Plus)) sign = 1;
     
     int val = std::stoi(std::string(expect(TokenType::Number).value));
-    
-    // Игнорируем возможную степень импульса внутри скобок, если она есть (например, I{1^-2})
-    // Сама степень будет обработана в парсере импульса, а здесь мы забираем только базовое значение
-    if (match(TokenType::Caret)) {
-        if (match(TokenType::Minus) || match(TokenType::Plus)) {}
-        expect(TokenType::Number);
-    }
-    
     expect(TokenType::RBrace);
     return sign * val;
 }
 
 dg::core::Expression ExpressionParser::parse_expression() {
     dg::core::Expression expr;
-    
-    while (!lexer_.is_end() && !lexer_.peek_token().is(TokenType::EndOfExpression)) {
+
+    if (lexer_.peek_token().is(TokenType::EndOfExpression)) {
+        const Token t = lexer_.peek_token();
+        throw std::runtime_error("Синтаксическая ошибка (строка " + std::to_string(t.line) +
+                                 "): пустое математическое выражение");
+    }
+
+    expr.add_component(parse_component());
+
+    while (!lexer_.peek_token().is(TokenType::EndOfExpression)) {
+        expect(TokenType::Asterisk);
+        if (lexer_.peek_token().is(TokenType::EndOfExpression)) {
+            const Token t = lexer_.peek_token();
+            throw std::runtime_error("Синтаксическая ошибка (строка " + std::to_string(t.line) +
+                                     ", колонка " + std::to_string(t.column) +
+                                     "): висящий оператор '*' в конце выражения");
+        }
         expr.add_component(parse_component());
-        
-        // Проглатываем звездочку между компонентами, если она есть
-        match(TokenType::Asterisk);
     }
     
     return expr;
@@ -182,7 +187,7 @@ std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token
     std::string letter = std::string(id_token.value);
     
     std::vector<char> conjs;
-    while (lexer_.peek_token().is(TokenType::Hash)) {
+    while (lexer_.peek_token().is(TokenType::Hash) || lexer_.peek_token().is(TokenType::Pipe)) {
         conjs.push_back(lexer_.get_next_token().value[0]);
     }
     
@@ -193,11 +198,31 @@ std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token
     
     std::optional<int> sp_down, sp_up;
     if (match(TokenType::LBrace)) {
-        if (match(TokenType::Underscore)) {
-            sp_down = std::stoi(std::string(expect(TokenType::Number).value));
+        bool parsed_any = false;
+        while (lexer_.peek_token().is(TokenType::Underscore) ||
+               lexer_.peek_token().is(TokenType::Caret)) {
+            if (match(TokenType::Underscore)) {
+                if (sp_down.has_value()) {
+                    throw std::runtime_error("Синтаксическая ошибка (строка " +
+                                             std::to_string(id_token.line) +
+                                             "): дублирующийся нижний спинорный индекс в операторе D");
+                }
+                sp_down = std::stoi(std::string(expect(TokenType::Number).value));
+                parsed_any = true;
+            } else if (match(TokenType::Caret)) {
+                if (sp_up.has_value()) {
+                    throw std::runtime_error("Синтаксическая ошибка (строка " +
+                                             std::to_string(id_token.line) +
+                                             "): дублирующийся верхний спинорный индекс в операторе D");
+                }
+                sp_up = std::stoi(std::string(expect(TokenType::Number).value));
+                parsed_any = true;
+            }
         }
-        if (match(TokenType::Caret)) {
-            sp_up = std::stoi(std::string(expect(TokenType::Number).value));
+        if (!parsed_any) {
+            throw std::runtime_error("Синтаксическая ошибка (строка " +
+                                     std::to_string(id_token.line) +
+                                     "): пустые фигурные скобки спинорных индексов у оператора D");
         }
         expect(TokenType::RBrace);
     }
@@ -213,7 +238,7 @@ std::unique_ptr<dg::core::Generator> ExpressionParser::parse_generator(const Tok
     char letter = id_token.value[0];
     
     std::vector<char> conjs;
-    while (lexer_.peek_token().is(TokenType::Hash)) {
+    while (lexer_.peek_token().is(TokenType::Hash) || lexer_.peek_token().is(TokenType::Pipe)) {
         conjs.push_back(lexer_.get_next_token().value[0]);
     }
     
@@ -265,7 +290,14 @@ std::unique_ptr<dg::core::ReservedConstant> ExpressionParser::parse_reserved_con
     
     int momentum = 0;
     if (lexer_.peek_token().is(TokenType::LBrace)) {
-        momentum = parse_momentum_block();
+        expect(TokenType::LBrace);
+        if (!match(TokenType::RBrace)) {
+            int msign = 1;
+            if (match(TokenType::Minus)) msign = -1;
+            else if (match(TokenType::Plus)) msign = 1;
+            momentum = msign * std::stoi(std::string(expect(TokenType::Number).value));
+            expect(TokenType::RBrace);
+        }
     }
     
     return std::make_unique<dg::core::ReservedConstant>(letter, number, momentum, power);
@@ -277,6 +309,7 @@ std::unique_ptr<dg::core::Momentum> ExpressionParser::parse_momentum(const Token
     expect(TokenType::LBrace);
     int sign = 1;
     if (match(TokenType::Minus)) sign = -1;
+    else if (match(TokenType::Plus)) sign = 1;
     
     int mom = std::stoi(std::string(expect(TokenType::Number).value)) * sign;
     
@@ -284,6 +317,7 @@ std::unique_ptr<dg::core::Momentum> ExpressionParser::parse_momentum(const Token
     if (match(TokenType::Caret)) {
         int psign = 1;
         if (match(TokenType::Minus)) psign = -1;
+        else if (match(TokenType::Plus)) psign = 1;
         power = std::stoi(std::string(expect(TokenType::Number).value)) * psign;
     }
     expect(TokenType::RBrace);
@@ -298,12 +332,22 @@ std::unique_ptr<dg::core::DeltaFunction> ExpressionParser::parse_delta_function(
     int mom = parse_momentum_block();
     
     expect(TokenType::LBrace);
-    std::string pts = std::string(expect(TokenType::Number).value);
-    if (pts.length() != 2) {
-        throw std::runtime_error("Аргумент дельта-функции должен состоять строго из 2-х цифр (например {12})");
+    const Token first_num = expect(TokenType::Number);
+    int p1 = 0;
+    int p2 = 0;
+    if (match(TokenType::Comma)) {
+        p1 = std::stoi(std::string(first_num.value));
+        p2 = std::stoi(std::string(expect(TokenType::Number).value));
+    } else {
+        if (first_num.value.length() != 2) {
+            throw std::runtime_error(
+                "Синтаксическая ошибка (строка " + std::to_string(first_num.line) +
+                "): аргумент дельта-функции без запятой должен состоять строго из 2 цифр (например {12}), либо используйте {p1,p2}"
+            );
+        }
+        p1 = first_num.value[0] - '0';
+        p2 = first_num.value[1] - '0';
     }
-    int p1 = pts[0] - '0';
-    int p2 = pts[1] - '0';
     expect(TokenType::RBrace);
     
     return std::make_unique<dg::core::DeltaFunction>(letter, mom, p1, p2);
@@ -346,44 +390,151 @@ static bool is_section_header(std::string_view text) {
            text == "Propagators:" || text == "Vertexes:";
 }
 
-dg::core::Theory TheoryParser::parse() {
-    dg::core::Theory theory;
-    size_t i = 0;
-    
-    while (i < lines_.size()) {
-        std::string_view text = lines_[i].text;
-        
-        if (text == "Type:") { ++i; parse_type_section(theory, i); }
-        else if (text == "FilterS:") { ++i; parse_filter_section(theory, i, false); }
-        else if (text == "FilterH:") { ++i; parse_filter_section(theory, i, true); }
-        else if (text == "Option:") { ++i; parse_options_section(theory, i); }
-        else if (text == "Loops:") { ++i; parse_loops_section(theory, i); }
-        else if (text == "Order:") { ++i; parse_order_section(theory, i); }
-        else if (text == "Propagators:") { ++i; parse_propagators_section(theory, i); }
-        else if (text == "Vertexes:") { ++i; parse_vertexes_section(theory, i); }
-        else { ++i; } // Пропускаем неизвестный мусор
+static int parse_strict_non_negative_int(std::string_view text, size_t line_num, std::string_view section_name) {
+    const std::string str(text);
+    size_t consumed = 0;
+    long long val = -1;
+    try {
+        val = std::stoll(str, &consumed, 10);
+    } catch (const std::exception&) {
+        throw std::runtime_error("Ошибка секции " + std::string(section_name) +
+                                 " (строка " + std::to_string(line_num) +
+                                 "): ожидалось неотрицательное целое число, получено '" + str + "'");
     }
-    
+    if (consumed != str.size() || val < 0 || val > static_cast<long long>(std::numeric_limits<int>::max())) {
+        throw std::runtime_error("Ошибка секции " + std::string(section_name) +
+                                 " (строка " + std::to_string(line_num) +
+                                 "): некорректное неотрицательное целое значение '" + str + "'");
+    }
+    return static_cast<int>(val);
+}
+
+dg::core::Theory TheoryParser::parse() {
+    if (lines_.empty()) {
+        throw std::runtime_error("TheoryParser: входное описание теории пусто");
+    }
+
+    dg::core::Theory theory;
+    bool seen_type = false;
+    bool seen_filter_s = false;
+    bool seen_filter_h = false;
+    bool seen_option = false;
+    bool seen_loops = false;
+    bool seen_order = false;
+    bool seen_propagators = false;
+    bool seen_vertexes = false;
+
+    size_t i = 0;
+    while (i < lines_.size()) {
+        const std::string_view text = lines_[i].text;
+        const size_t line_num = lines_[i].number;
+
+        if (text == "Type:") {
+            if (seen_type) throw std::runtime_error("Дублирующаяся секция Type: (строка " + std::to_string(line_num) + ")");
+            seen_type = true;
+            ++i;
+            parse_type_section(theory, i);
+        } else if (text == "FilterS:") {
+            if (seen_filter_s) throw std::runtime_error("Дублирующаяся секция FilterS: (строка " + std::to_string(line_num) + ")");
+            if (seen_filter_h) throw std::runtime_error("Секции FilterS: и FilterH: взаимоисключающие (строка " + std::to_string(line_num) + ")");
+            seen_filter_s = true;
+            ++i;
+            parse_filter_section(theory, i, false);
+        } else if (text == "FilterH:") {
+            if (seen_filter_h) throw std::runtime_error("Дублирующаяся секция FilterH: (строка " + std::to_string(line_num) + ")");
+            if (seen_filter_s) throw std::runtime_error("Секции FilterS: и FilterH: взаимоисключающие (строка " + std::to_string(line_num) + ")");
+            seen_filter_h = true;
+            ++i;
+            parse_filter_section(theory, i, true);
+        } else if (text == "Option:") {
+            if (seen_option) throw std::runtime_error("Дублирующаяся секция Option: (строка " + std::to_string(line_num) + ")");
+            seen_option = true;
+            ++i;
+            parse_options_section(theory, i);
+        } else if (text == "Loops:") {
+            if (seen_loops) throw std::runtime_error("Дублирующаяся секция Loops: (строка " + std::to_string(line_num) + ")");
+            seen_loops = true;
+            ++i;
+            parse_loops_section(theory, i);
+        } else if (text == "Order:") {
+            if (seen_order) throw std::runtime_error("Дублирующаяся секция Order: (строка " + std::to_string(line_num) + ")");
+            seen_order = true;
+            ++i;
+            parse_order_section(theory, i);
+        } else if (text == "Propagators:") {
+            if (seen_propagators) throw std::runtime_error("Дублирующаяся секция Propagators: (строка " + std::to_string(line_num) + ")");
+            seen_propagators = true;
+            ++i;
+            parse_propagators_section(theory, i);
+        } else if (text == "Vertexes:") {
+            if (seen_vertexes) throw std::runtime_error("Дублирующаяся секция Vertexes: (строка " + std::to_string(line_num) + ")");
+            seen_vertexes = true;
+            ++i;
+            parse_vertexes_section(theory, i);
+        } else {
+            throw std::runtime_error("TheoryParser (строка " + std::to_string(line_num) +
+                                     "): неизвестный заголовок секции или лишняя строка '" +
+                                     std::string(text) + "'");
+        }
+    }
+
+    if (!seen_type || theory.type.get_components().empty()) {
+        throw std::runtime_error("TheoryParser: отсутствует или пуста обязательная секция Type:");
+    }
+    if (!seen_loops) {
+        throw std::runtime_error("TheoryParser: отсутствует обязательная секция Loops:");
+    }
+    if (!seen_propagators || theory.propagators.empty()) {
+        throw std::runtime_error("TheoryParser: отсутствует или пуста обязательная секция Propagators:");
+    }
+    if (!seen_vertexes || theory.vertexes.empty()) {
+        throw std::runtime_error("TheoryParser: отсутствует или пуста обязательная секция Vertexes:");
+    }
+
     return theory;
 }
 
 void TheoryParser::parse_type_section(dg::core::Theory& theory, size_t& current_idx) {
-    if (current_idx < lines_.size() && !is_section_header(lines_[current_idx].text)) {
-        ExpressionParser parser(lines_[current_idx].text, lines_[current_idx].number);
-        theory.type = parser.parse_expression();
-        current_idx++;
+    if (current_idx >= lines_.size() || is_section_header(lines_[current_idx].text)) {
+        throw std::runtime_error("TheoryParser: секция Type: должна содержать строку внешних полей");
     }
+    ExpressionParser parser(lines_[current_idx].text, lines_[current_idx].number);
+    theory.type = parser.parse_expression();
+    current_idx++;
 }
 
 void TheoryParser::parse_filter_section(dg::core::Theory& theory, size_t& current_idx, bool is_filter_h) {
-    if (current_idx < lines_.size() && !is_section_header(lines_[current_idx].text)) {
-        ExpressionParser parser(lines_[current_idx].text, lines_[current_idx].number);
-        if (is_filter_h) {
-            theory.filter_h = parser.parse_expression();
-        } else {
-            theory.filter_s = parser.parse_expression();
+    std::vector<std::string> raw_lines;
+    std::optional<size_t> first_line_num;
+    while (current_idx < lines_.size() && !is_section_header(lines_[current_idx].text)) {
+        if (!first_line_num.has_value()) {
+            first_line_num = lines_[current_idx].number;
         }
+        raw_lines.emplace_back(lines_[current_idx].text);
         current_idx++;
+    }
+
+    if (is_filter_h) {
+        theory.raw_filter_h = raw_lines;
+    } else {
+        theory.raw_filter_s = raw_lines;
+    }
+
+    // Если фильтр состоит из одной чистой строки FOCGMD — заполняем также AST-представление;
+    // если хост-программа использует расширенный синтаксис фильтра (например '...*V_6^1{-5}3'),
+    // сохраняем сырые строки без ошибки разбора.
+    if (raw_lines.size() == 1 && first_line_num.has_value()) {
+        try {
+            ExpressionParser parser(raw_lines.front(), *first_line_num);
+            dg::core::Expression parsed = parser.parse_expression();
+            if (is_filter_h) {
+                theory.filter_h = std::move(parsed);
+            } else {
+                theory.filter_s = std::move(parsed);
+            }
+        } catch (const std::exception&) {
+            // Транзитный фильтр хост-программы не обязан подчиняться строгой грамматике вершин
+        }
     }
 }
 
@@ -395,24 +546,27 @@ void TheoryParser::parse_options_section(dg::core::Theory& theory, size_t& curre
 }
 
 void TheoryParser::parse_loops_section(dg::core::Theory& theory, size_t& current_idx) {
-    if (current_idx < lines_.size() && !is_section_header(lines_[current_idx].text)) {
-        theory.loops = std::stoi(std::string(lines_[current_idx].text));
-        current_idx++;
+    if (current_idx >= lines_.size() || is_section_header(lines_[current_idx].text)) {
+        throw std::runtime_error("TheoryParser: секция Loops: должна содержать число петель");
     }
+    theory.loops = parse_strict_non_negative_int(lines_[current_idx].text, lines_[current_idx].number, "Loops:");
+    current_idx++;
 }
 
 void TheoryParser::parse_order_section(dg::core::Theory& theory, size_t& current_idx) {
-    if (current_idx < lines_.size() && !is_section_header(lines_[current_idx].text)) {
-        theory.order = std::stoi(std::string(lines_[current_idx].text));
-        current_idx++;
+    if (current_idx >= lines_.size() || is_section_header(lines_[current_idx].text)) {
+        throw std::runtime_error("TheoryParser: секция Order: должна содержать целое число порядка");
     }
+    theory.order = parse_strict_non_negative_int(lines_[current_idx].text, lines_[current_idx].number, "Order:");
+    current_idx++;
 }
 
 void TheoryParser::parse_propagators_section(dg::core::Theory& theory, size_t& current_idx) {
     while (current_idx < lines_.size() && !is_section_header(lines_[current_idx].text)) {
-        // Пропагатор всегда занимает строго 2 строки
+        // Пропагатор всегда занимает строго 2 строки (поля + аналитическая часть)
         if (current_idx + 1 >= lines_.size() || is_section_header(lines_[current_idx + 1].text)) {
-            break; // Ошибка структуры файла, но мы просто игнорируем оборванный пропагатор
+            throw std::runtime_error("TheoryParser (строка " + std::to_string(lines_[current_idx].number) +
+                                     "): нечетное число строк в секции Propagators: (отсутствует аналитическая часть пропагатора)");
         }
         
         dg::core::Propagator prop;

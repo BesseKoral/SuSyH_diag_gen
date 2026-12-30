@@ -25,6 +25,7 @@ enum class TokenType {
     Hash,           // #
     Minus,          // -
     Plus,           // +
+    Comma,          // ,
 
     EndOfExpression, // Конец переданной строки
     Unknown         
@@ -62,6 +63,7 @@ private:
 
     std::optional<Token> peeked_token_{std::nullopt};
 
+    [[nodiscard]] bool is_buffer_end() const noexcept;
     [[nodiscard]] char current_char() const noexcept;
     [[nodiscard]] char peek_char(size_t offset = 1) const noexcept;
     

@@ -7,6 +7,7 @@
 #include "io/qgraf_parser.h"
 #include "io/serializer.h"
 #include "io/theory_parser.h"
+#include "support/sqcd_reference_loader.h"
 
 namespace {
 
@@ -317,6 +318,62 @@ TEST(IoItem2_4, SerializerFormatsAllNineAstComponentsFaithfully) {
     auto extracted = bispinor.extract_argument();
     ASSERT_NE(extracted, nullptr);
     EXPECT_THROW(static_cast<void>(Serializer::to_string(bispinor)), std::logic_error);
+}
+
+// ============================================================================
+// Пункт 2.5: Золотой кросс-тест Round-Trip на всех 329 реальных выражениях
+//            эталона 2-петлевой SQCD (1 Type + 8 Propagators + 14 Vertexes + 306 слагаемых)
+// ============================================================================
+
+TEST(IoItem2_5, GoldenRoundTripMatchesAll329ExpressionsInSqcdReferenceByteForByte) {
+    using dg::io::ExpressionParser;
+    using dg::io::Serializer;
+    using dg::io::TheoryParser;
+
+    const auto ref = dg::test_support::load_sqcd_2loop_reference();
+    ASSERT_EQ(ref.reference_terms.size(), 306U);
+
+    // 1. Полный посимвольный Round-Trip всего входного блока Theory (включая все секции)
+    const dg::core::Theory theory = TheoryParser(ref.theory_input).parse();
+    EXPECT_EQ(Serializer::to_string(theory), ref.theory_input);
+
+    // Собираем все 1 + 8 + 14 + 306 = 329 строк выражений хост-программы
+    std::vector<std::string> all_expressions;
+    all_expressions.reserve(329);
+    all_expressions.push_back(Serializer::to_string(theory.type));
+    for (const auto& prop : theory.propagators) {
+        all_expressions.push_back(Serializer::to_string(prop.fields));
+        all_expressions.push_back(Serializer::to_string(prop.analytical_part));
+    }
+    for (const auto& v : theory.vertexes) {
+        all_expressions.push_back(Serializer::to_string(v.content));
+    }
+    for (const auto& term : ref.reference_terms) {
+        all_expressions.push_back(term);
+    }
+    ASSERT_EQ(all_expressions.size(), 329U);
+
+    // 2. Посимвольный и структурный AST Round-Trip на каждой из 329 строк
+    for (size_t idx = 0; idx < all_expressions.size(); ++idx) {
+        const std::string& original_line = all_expressions[idx];
+        const dg::core::Expression parsed_once = ExpressionParser(original_line, idx + 1).parse_expression();
+        const std::string serialized = Serializer::to_string(parsed_once);
+        EXPECT_EQ(serialized, original_line) << "Несовпадение Round-Trip на строке #" << idx;
+
+        const dg::core::Expression parsed_twice = ExpressionParser(serialized, idx + 1).parse_expression();
+        EXPECT_TRUE(parsed_once.is_structurally_equal(parsed_twice))
+            << "Нарушение AST-инвариантности на строке #" << idx;
+    }
+
+    // 3. Посимвольный Round-Trip Theory с транзитным FilterS: (...*V_6^1{-5}3) и несколькими Option:
+    const std::string theory_with_raw_filter =
+        "Type:\nF#_1^1{-1}*F_1^1{1}\n"
+        "FilterS:\nF#_1^1{6}*V_6^1{-5}3\n"
+        "Option:\nYukawa\nQED\n"
+        "Loops:\n2\nOrder:\n4\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n";
+    EXPECT_EQ(Serializer::to_string(TheoryParser(theory_with_raw_filter).parse()), theory_with_raw_filter);
 }
 
 } // namespace

@@ -76,8 +76,8 @@ TEST(EnvironmentBaseline, QgrafParserLoads31SqcdTopologiesFromFixture) {
     EXPECT_EQ(diagrams[0].symmetry_factor.get_numerator(), 1);
     EXPECT_EQ(diagrams[0].symmetry_factor.get_denominator(), 8);
 
-    // Топология d6: духовая петля, S_qgraf = -1/2
-    EXPECT_EQ(diagrams[5].symmetry_factor.get_numerator(), -1);
+    // Топология d6: духовая петля, в dg_style.sty без <minus> печатается чистый модуль |S_qgraf| = 1/2
+    EXPECT_EQ(diagrams[5].symmetry_factor.get_numerator(), 1);
     EXPECT_EQ(diagrams[5].symmetry_factor.get_denominator(), 2);
 }
 

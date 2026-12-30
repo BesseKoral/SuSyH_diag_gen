@@ -109,4 +109,75 @@ TEST(ProcessorItem4_1, TheoryOrderFiltersVertexCombinationsByCouplingPower) {
     EXPECT_TRUE(res_o5.empty());
 }
 
+// ============================================================================
+// Пункт 4.2: Привязка внешних линий apply_external_kinematics, порядок |qgraf_id|
+//            и защита от дуальной инверсии импульсов
+// ============================================================================
+
+TEST(ProcessorItem4_2, ExternalKinematicsPreservesOrderAndMomentaFor3PointAndGhosts) {
+    dg::processor::Manipulator manipulator;
+
+    // 1. Трехточечная вершинная функция F#{-1} * V{-2} * F{3} в режиме Решения А (-1, -3, -5)
+    const auto theory_3pt = dg::io::TheoryParser(
+        "Type:\nF#_1^1{-1}*V_1^1{-2}*F_1_1{3}\nLoops:\n0\nOrder:\n1\n"
+        "Propagators:\n"
+        "V_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "F#_1^1{1}*F_2^1{1}\n-1/4*i*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n"
+        "1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
+    ).parse();
+
+    const auto qgraf_3pt = dg::io::QgrafParser(
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(F(-5), V(-3), F_c(-1))\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n"
+    ).parse();
+
+    const auto res_3pt = manipulator.process(theory_3pt, qgraf_3pt);
+    ASSERT_EQ(res_3pt.size(), 1U);
+    ASSERT_EQ(res_3pt[0].terms.size(), 1U);
+    const std::string s_3pt = dg::io::Serializer::to_string(res_3pt[0].terms[0]);
+    // Порядок внешних полей строго по возрастанию |id|: -1 (F#{-1}), -3 (V{-2}), -5 (F{3})!
+    EXPECT_NE(s_3pt.find("*T^1_2^3*F#_1^2{-1}*V_1^1{-2}*F_1_3{3}"), std::string::npos) << s_3pt;
+
+    // 2. Внешние антикоммутирующие духи Type: C#{-1} * C|{1}:
+    // в вершине C|_1^1{6}*V_1^2{-3}*C#_1^3{-2} поле C| стоит ПЕРЕД C#.
+    // Вытягивание сначала C# (-1), затем C| (-3) переставляет два фермиона и обязано дать знак '-'!
+    const auto theory_ghost_ext = dg::io::TheoryParser(
+        "Type:\nC#_1^1{-1}*C|_1^1{1}\nLoops:\n1\nOrder:\n2\n"
+        "Propagators:\n"
+        "V_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "C#_1^1{1}*C|_2^1{1}\n-1/4*i*I{1^-2}*D#_2(D_1(d_{1}{12}))\n"
+        "Vertexes:\n"
+        "1/4*i*e*f^1^2^3*C|_1^1{6}*V_1^2{-3}*C#_1^3{-2}\n"
+    ).parse();
+
+    const auto qgraf_ghost_ext = dg::io::QgrafParser(
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(C_c(-1), V(1), C_b(2))\n"
+        "*vx(C_c(2), V(1), C_b(-3))\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n"
+    ).parse();
+
+    const auto res_ghost = manipulator.process(theory_ghost_ext, qgraf_ghost_ext);
+    ASSERT_EQ(res_ghost.size(), 1U);
+    ASSERT_EQ(res_ghost[0].terms.size(), 1U);
+    const std::string s_ghost = dg::io::Serializer::to_string(res_ghost[0].terms[0]);
+    EXPECT_NE(s_ghost.find("*C#_1^3{-1}*C|_2^4{1}*"), std::string::npos) << s_ghost;
+
+    // 3. Подача неверного типа внешнего луча (например, старый баг F(-1) вместо F_c(-1)) обязана бросать исключение!
+    const auto mismatched_qgraf = dg::io::QgrafParser(
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(F(-1), V(-3), F_c(-5))\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n"
+    ).parse();
+    EXPECT_THROW(static_cast<void>(manipulator.process(theory_3pt, mismatched_qgraf)), std::runtime_error);
+}
+
 } // namespace

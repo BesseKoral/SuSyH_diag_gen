@@ -263,29 +263,90 @@ void Manipulator::apply_index_shifts(DiagramBranch& branch) const {
 }
 
 void Manipulator::apply_external_kinematics(DiagramBranch& branch, const core::Theory& theory) const {
-    auto bare_type = theory.type.extract_bare_fields();
-    const auto& type_fields = bare_type.get_components();
-    
-    std::vector<const core::Field*> external_fields;
-    for (const auto& comp : type_fields) {
-        const auto* f = static_cast<const core::Field*>(comp.get());
-        if (f->get_momentum_value() < 0) external_fields.push_back(f);
+    const auto bare_type = theory.type.extract_bare_fields();
+    const auto& type_comps = bare_type.get_components();
+
+    bool has_even_negative_id = false;
+    for (const auto& vertex : branch.vertices) {
+        core::Expression vertex_copy = vertex;
+        for (const auto* f : vertex_copy.get_all_fields_mut()) {
+            if (f->get_qgraf_id().has_value() && *f->get_qgraf_id() < 0) {
+                if ((std::abs(*f->get_qgraf_id()) % 2) == 0) {
+                    has_even_negative_id = true;
+                    break;
+                }
+            }
+        }
+        if (has_even_negative_id) break;
     }
-    for (const auto& comp : type_fields) {
+
+    std::vector<const core::Field*> all_ext_fields;
+    std::vector<const core::Field*> incoming_fields;
+    std::vector<const core::Field*> outgoing_fields;
+    all_ext_fields.reserve(type_comps.size());
+
+    for (const auto& comp : type_comps) {
         const auto* f = static_cast<const core::Field*>(comp.get());
-        if (f->get_momentum_value() > 0) external_fields.push_back(f);
+        all_ext_fields.push_back(f);
+        if (f->get_momentum_value() < 0) {
+            incoming_fields.push_back(f);
+        } else if (f->get_momentum_value() > 0) {
+            outgoing_fields.push_back(f);
+        }
     }
 
     for (auto& vertex : branch.vertices) {
         auto fields = vertex.get_all_fields_mut();
         for (auto* f : fields) {
-            if (f->get_qgraf_id().has_value() && f->get_qgraf_id().value() < 0) {
-                int id = f->get_qgraf_id().value();
-                size_t index = static_cast<size_t>(std::abs(id)) - 1;
-                if (index < external_fields.size()) {
-                    f->set_momentum_value(external_fields[index]->get_momentum_value());
+            if (!f->get_qgraf_id().has_value() || *f->get_qgraf_id() >= 0) {
+                continue;
+            }
+            const int id = *f->get_qgraf_id();
+            const int abs_id = std::abs(id);
+
+            const core::Field* target_ext = nullptr;
+            if (!has_even_negative_id) {
+                // Основной режим (Решение А: in = ... ; out = ;): нечетные -1, -3, -5, ... в порядке Type:
+                const size_t k = static_cast<size_t>((abs_id - 1) / 2);
+                if (k >= all_ext_fields.size()) {
+                    throw std::runtime_error(
+                        "Manipulator::apply_external_kinematics: External QGRAF index " +
+                        std::to_string(id) + " exceeds Type: field count"
+                    );
+                }
+                target_ext = all_ext_fields[k];
+            } else {
+                // Совместимость с непустым out: нечетные -1,-3 -> incoming, четные -2,-4 -> outgoing
+                if ((abs_id % 2) == 1) {
+                    const size_t k = static_cast<size_t>((abs_id - 1) / 2);
+                    if (k >= incoming_fields.size()) {
+                        throw std::runtime_error(
+                            "Manipulator::apply_external_kinematics: Incoming QGRAF index " +
+                            std::to_string(id) + " out of range"
+                        );
+                    }
+                    target_ext = incoming_fields[k];
+                } else {
+                    const size_t k = static_cast<size_t>((abs_id - 2) / 2);
+                    if (k >= outgoing_fields.size()) {
+                        throw std::runtime_error(
+                            "Manipulator::apply_external_kinematics: Outgoing QGRAF index " +
+                            std::to_string(id) + " out of range"
+                        );
+                    }
+                    target_ext = outgoing_fields[k];
                 }
             }
+
+            if (!f->is_topologically_equal(*target_ext)) {
+                throw std::runtime_error(
+                    "Manipulator::apply_external_kinematics: External ray '" + f->get_letter() +
+                    "' with qgraf_id=" + std::to_string(id) +
+                    " does not match expected external field '" + target_ext->get_letter() + "' in Type:"
+                );
+            }
+
+            f->set_momentum_value(target_ext->get_momentum_value());
         }
     }
 }
@@ -446,7 +507,9 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
             }
         }
     }
-    std::sort(external_ids.begin(), external_ids.end());
+    std::sort(external_ids.begin(), external_ids.end(), [](int a, int b) noexcept {
+        return std::abs(a) < std::abs(b);
+    });
     
     size_t current_target = 0;
     for (int id : external_ids) {

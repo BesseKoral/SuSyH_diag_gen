@@ -4,89 +4,8 @@
 #include <algorithm>
 #include <numeric>
 #include <cmath>
-#include <functional>
-#include <set>
 
 namespace dg::processor {
-
-// Глубокое сравнение с игнорированием немых индексов интегрирования (точек, калибровок).
-// Позволяет находить изоморфные физические дубликаты и СКЛАДЫВАТЬ их коэффициенты.
-static bool are_components_isomorphic(const core::Component* c1, const core::Component* c2) {
-    if (c1->get_type() != c2->get_type()) return false;
-    
-    if (c1->get_type() == core::ComponentType::Field) {
-        auto* f1 = static_cast<const core::Field*>(c1);
-        auto* f2 = static_cast<const core::Field*>(c2);
-        return f1->get_letter() == f2->get_letter() &&
-               f1->get_conjugations() == f2->get_conjugations() &&
-               f1->get_qgraf_id() == f2->get_qgraf_id() &&
-               f1->get_momentum_value() == f2->get_momentum_value();
-    }
-    else if (c1->get_type() == core::ComponentType::Operator) {
-        auto* o1 = static_cast<const core::Operator*>(c1);
-        auto* o2 = static_cast<const core::Operator*>(c2);
-        if (o1->get_letter() != o2->get_letter() || 
-            o1->get_conjugations() != o2->get_conjugations() ||
-            o1->get_spinor_down() != o2->get_spinor_down() ||
-            o1->get_spinor_up() != o2->get_spinor_up()) return false;
-        return are_components_isomorphic(o1->get_argument(), o2->get_argument());
-    }
-    else if (c1->get_type() == core::ComponentType::Generator) {
-        auto* g1 = static_cast<const core::Generator*>(c1);
-        auto* g2 = static_cast<const core::Generator*>(c2);
-        return g1->get_letter() == g2->get_letter() && 
-               g1->get_conjugations() == g2->get_conjugations();
-    }
-    else if (c1->get_type() == core::ComponentType::ReservedConstant) {
-        auto* r1 = static_cast<const core::ReservedConstant*>(c1);
-        auto* r2 = static_cast<const core::ReservedConstant*>(c2);
-        return r1->get_letter() == r2->get_letter() && r1->get_number() == r2->get_number();
-    }
-    else if (c1->get_type() == core::ComponentType::Constant) {
-        auto* cc1 = static_cast<const core::Constant*>(c1);
-        auto* cc2 = static_cast<const core::Constant*>(c2);
-        return cc1->get_letter() == cc2->get_letter() && cc1->get_power() == cc2->get_power();
-    }
-    else if (c1->get_type() == core::ComponentType::Momentum) {
-        auto* m1 = static_cast<const core::Momentum*>(c1);
-        auto* m2 = static_cast<const core::Momentum*>(c2);
-        return m1->get_letter() == m2->get_letter() && m1->get_power() == m2->get_power();
-    }
-    else if (c1->get_type() == core::ComponentType::DeltaFunction) {
-        auto* d1 = static_cast<const core::DeltaFunction*>(c1);
-        auto* d2 = static_cast<const core::DeltaFunction*>(c2);
-        return d1->get_letter() == d2->get_letter();
-    }
-    
-    return c1->is_structurally_equal(*c2);
-}
-
-static bool are_expressions_isomorphic(const core::Expression& a, const core::Expression& b) {
-    const auto& comps_a = a.get_components();
-    const auto& comps_b = b.get_components();
-    if (comps_a.size() != comps_b.size()) return false;
-    
-    bool a_has_nc = !comps_a.empty() && comps_a[0]->get_type() == core::ComponentType::NumericConstant;
-    bool b_has_nc = !comps_b.empty() && comps_b[0]->get_type() == core::ComponentType::NumericConstant;
-    if (a_has_nc != b_has_nc) return false;
-    
-    std::vector<bool> matched(comps_b.size(), false);
-    if (a_has_nc) matched[0] = true; 
-    
-    for (size_t i = (a_has_nc ? 1 : 0); i < comps_a.size(); ++i) {
-        bool found = false;
-        for (size_t j = (b_has_nc ? 1 : 0); j < comps_b.size(); ++j) {
-            if (!matched[j] && are_components_isomorphic(comps_a[i].get(), comps_b[j].get())) {
-                matched[j] = true;
-                found = true;
-                break;
-            }
-        }
-        if (!found) return false;
-    }
-    return true;
-}
-
 
 // ========================================================================
 // ПУБЛИЧНЫЙ API: Главный конвейер обработки
@@ -102,48 +21,24 @@ std::vector<MatchedDiagram> Manipulator::process(
         MatchedDiagram matched = match_and_branch(qgraf_diag, theory);
         if (matched.branches.empty()) continue;
 
-        std::vector<core::Expression> unique_terms;
-
         for (auto& branch : matched.branches) {
             apply_index_shifts(branch);
             apply_external_kinematics(branch, theory);
-            
+
             auto permuted_branches = generate_permutations(branch);
-            
             for (auto& p_branch : permuted_branches) {
-                core::Expression final_term = finalize_expression(p_branch);
-                
-                // ЗОЛОТОЕ ПРАВИЛО: Мы больше НЕ умножаем на S_qgraf!
-                // Базовый коэффициент уже идеален благодаря правильному Декартову произведению
-                // и учету экспоненциального фактора (1/n!) внутри finalize_expression.
-                // Единственное что делаем — складываем изоморфные физические дубликаты.
-
-                bool merged = false;
-                for (auto& existing_term : unique_terms) {
-                    if (are_expressions_isomorphic(existing_term, final_term)) {
-                        auto* nc_exist = static_cast<core::NumericConstant*>(existing_term.get_components_mut()[0].get());
-                        const auto* nc_new = static_cast<const core::NumericConstant*>(final_term.get_components()[0].get());
-                        nc_exist->add(*nc_new);
-                        merged = true;
-                        break;
-                    }
-                }
-                if (!merged) {
-                    unique_terms.push_back(std::move(final_term));
+                core::Expression final_term = finalize_expression(p_branch, matched.symmetry_factor);
+                const auto* nc = static_cast<const core::NumericConstant*>(final_term.get_components()[0].get());
+                if (nc->get_numerator() != 0) {
+                    matched.terms.push_back(std::move(final_term));
                 }
             }
         }
-        
-        // Отбрасываем слагаемые, которые взаимно уничтожились (0)
-        for (auto& term : unique_terms) {
-            auto* nc = static_cast<core::NumericConstant*>(term.get_components()[0].get());
-            if (nc->get_numerator() != 0) {
-                matched.terms.push_back(std::move(term));
-            }
-        }
 
-        matched.branches.clear(); 
-        final_diagrams.push_back(std::move(matched));
+        matched.branches.clear();
+        if (!matched.terms.empty()) {
+            final_diagrams.push_back(std::move(matched));
+        }
     }
 
     return final_diagrams;
@@ -486,25 +381,19 @@ std::vector<DiagramBranch> Manipulator::generate_permutations(
     return result_branches;
 }
 
-core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
+core::Expression Manipulator::finalize_expression(
+    DiagramBranch& branch,
+    const core::NumericConstant& qgraf_symmetry_factor
+) const {
     core::Expression final_expr;
-    core::NumericConstant total_num(1, 1);
+    // Точный комбинаторный вес суперграфа: |S_qgraf| * multiplicity (без повторного деления на 1/n!
+    // и без знака <minus> QGRAF, так как знак фермионных петель возникает из антикоммутации источников jc).
+    core::NumericConstant total_num = qgraf_symmetry_factor.abs();
+    total_num.multiply_by(branch.multiplicity);
+
     std::map<char, int> const_powers;
     std::vector<std::unique_ptr<core::Component>> other_front;
     std::vector<std::unique_ptr<core::Component>> back_fields;
-
-    // Считаем экспоненциальный коэффициент 1/n! (Фундамент теоремы Вика)
-    std::map<size_t, int> counts;
-    for (size_t t_idx : branch.theory_indices) {
-        counts[t_idx]++;
-    }
-    std::int64_t denom = 1;
-    for (auto const& [idx, count] : counts) {
-        std::int64_t fact = 1;
-        for (int k = 2; k <= count; ++k) fact *= k;
-        denom *= fact;
-    }
-    total_num.multiply_by(core::NumericConstant(1, denom));
 
     for (auto& vertex : branch.vertices) {
         for (auto& comp : vertex.get_components_mut()) {
@@ -615,86 +504,38 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
         }
     }
 
-    // --- Топологическая Канонизация внутренних qgraf_id ---
-    // Это залог того, что дубликаты из-за симметрии узлов (как в d9) получат одинаковые ID!
-    std::map<int, std::vector<core::Component*>> id_to_comps;
+    // Конвертируем внутренние поля (qgraf_id > 0) в производные по источникам (F->j, V->J, C->jc)
+    // без какой-либо пост-сортировочной перезаписи qgraf_id!
     for (auto& comp : back_fields) {
         if (auto* f = get_field(comp.get())) {
             if (f->get_qgraf_id().value_or(-1) > 0) {
-                id_to_comps[f->get_qgraf_id().value()].push_back(comp.get());
-                f->convert_to_source(); 
+                f->convert_to_source();
             }
         }
     }
-    
-    // ВНИМАНИЕ: Сигнатура игнорирует немые индексы _point и ^gauge. 
-    // Это позволяет симметричным линиям из разных узлов получать ИДЕНТИЧНЫЕ сигнатуры!
-    std::function<std::string(const core::Component*)> get_comp_sig = [&](const core::Component* c) -> std::string {
-        if (!c) return "";
-        if (c->get_type() == core::ComponentType::Operator) {
-            auto* op = static_cast<const core::Operator*>(c);
-            std::string s = op->get_letter();
-            auto conjs = op->get_conjugations();
-            std::sort(conjs.begin(), conjs.end());
-            for (char conj : conjs) s += conj;
-            if (op->get_spinor_down().has_value()) s += "{_" + std::to_string(op->get_spinor_down().value()) + "}";
-            if (op->get_spinor_up().has_value()) s += "{^" + std::to_string(op->get_spinor_up().value()) + "}";
-            return s + "(" + get_comp_sig(op->get_argument()) + ")";
-        } else if (c->get_type() == core::ComponentType::Field) {
-            auto* f = static_cast<const core::Field*>(c);
-            std::string s = f->get_letter();
-            auto conjs = f->get_conjugations();
-            std::sort(conjs.begin(), conjs.end());
-            for (char conj : conjs) s += conj;
-            s += "{" + std::to_string(f->get_momentum_value()) + "}"; // momentum важен, а point и gauge игнорируем!
-            return s;
-        }
-        return "";
-    };
 
-    struct PairInfo {
-        int old_id;
-        std::string sig;
-        std::vector<core::Component*> comps;
-    };
-    std::vector<PairInfo> pairs;
-    
-    for (auto& [id, comps] : id_to_comps) {
-        if (comps.size() == 2) {
-            std::string s1 = get_comp_sig(comps[0]);
-            std::string s2 = get_comp_sig(comps[1]);
-            if (s1 > s2) std::swap(s1, s2);
-            pairs.push_back({id, s1 + "::" + s2, comps});
+    if (const_powers.count('i') > 0U) {
+        const int i_pow = const_powers['i'];
+        const int i_mod = (i_pow % 4 + 4) % 4;
+        if (i_mod == 2 || i_mod == 3) {
+            total_num.multiply_by(-1);
         }
-    }
-    
-    std::sort(pairs.begin(), pairs.end(), [](const PairInfo& a, const PairInfo& b) {
-        if (a.sig != b.sig) return a.sig < b.sig;
-        return a.old_id < b.old_id; 
-    });
-    
-    int new_id = 1;
-    for (auto& p : pairs) {
-        for (auto* c : p.comps) {
-            auto* f = get_field(c);
-            if (f) f->set_qgraf_id(new_id);
-        }
-        new_id++;
-    }
-
-    if (const_powers.count('i')) {
-        int i_pow = const_powers['i'];
-        int i_mod = (i_pow % 4 + 4) % 4;
-        if (i_mod == 2 || i_mod == 3) total_num.multiply_by(-1);
         const_powers['i'] = (i_mod == 1 || i_mod == 3) ? 1 : 0;
     }
 
     total_num.multiply_by(grassmann_sign);
-    
+
     final_expr.add_component(std::make_unique<core::NumericConstant>(total_num));
-    
-    for (auto [letter, power] : const_powers) {
-        if (power != 0) {
+
+    // Канонический порядок классических констант (как в эталоне): сначала 'i', затем 'e', затем прочие
+    if (const auto it_i = const_powers.find('i'); it_i != const_powers.end() && it_i->second != 0) {
+        final_expr.add_component(std::make_unique<core::Constant>('i', it_i->second));
+    }
+    if (const auto it_e = const_powers.find('e'); it_e != const_powers.end() && it_e->second != 0) {
+        final_expr.add_component(std::make_unique<core::Constant>('e', it_e->second));
+    }
+    for (const auto& [letter, power] : const_powers) {
+        if (letter != 'i' && letter != 'e' && power != 0) {
             final_expr.add_component(std::make_unique<core::Constant>(letter, power));
         }
     }

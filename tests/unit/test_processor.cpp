@@ -6,6 +6,7 @@
 #include "io/serializer.h"
 #include "io/theory_parser.h"
 #include "processor/manipulator.h"
+#include "support/sqcd_reference_loader.h"
 
 namespace {
 
@@ -139,8 +140,8 @@ TEST(ProcessorItem4_2, ExternalKinematicsPreservesOrderAndMomentaFor3PointAndGho
     ASSERT_EQ(res_3pt.size(), 1U);
     ASSERT_EQ(res_3pt[0].terms.size(), 1U);
     const std::string s_3pt = dg::io::Serializer::to_string(res_3pt[0].terms[0]);
-    // Порядок внешних полей строго по возрастанию |id|: -1 (F#{-1}), -3 (V{-2}), -5 (F{3})!
-    EXPECT_NE(s_3pt.find("*T^1_2^3*F#_1^2{-1}*V_1^1{-2}*F_1_3{3}"), std::string::npos) << s_3pt;
+    // Порядок внешних полей строго по возрастанию |id|: -1 (F#{-1}), -3 (V{-2}), -5 (F{3}), и 'i' перед 'e'!
+    EXPECT_EQ(s_3pt, "1/2*i*e*T^1_2^3*F#_1^2{-1}*V_1^1{-2}*F_1_3{3}");
 
     // 2. Внешние антикоммутирующие духи Type: C#{-1} * C|{1}:
     // в вершине C|_1^1{6}*V_1^2{-3}*C#_1^3{-2} поле C| стоит ПЕРЕД C#.
@@ -250,6 +251,96 @@ TEST(ProcessorItem4_3, PairingSignatureGroups3GluonParallelEdges36PermutationsIn
     for (const auto& b : branches) {
         EXPECT_EQ(b.multiplicity, 6);
     }
+}
+
+// ============================================================================
+// Пункт 4.4 / 4.5 (Уровень А): Синтетические аналитические микротесты ядра
+//   - d1 (головастик |S|=1/8 -> 3 слагаемых по 1/6*i*e^4, а не 4/3);
+//   - d2 (антикоммутирующие D-операторы -> 12 слагаемых +-1/48, +-1/384, без аннигиляции в 0!);
+//   - d3 (неабелевы цветовые свертки T*T*T -> 3 раздельных слагаемых по -1/6*e^4, без склейки!);
+//   - d6 (знак духовой петли при отрицательном S_qgraf = -1/2 -> берется |S_qgraf| = 1/2!) и d28 (4 вершины без 1/n!).
+// ============================================================================
+
+TEST(ProcessorItem4_4, AnalyticalMicrotestsForTadpoleAnticommutingOperatorsColorAndGhostLoops) {
+    const auto ref = dg::test_support::load_sqcd_2loop_reference();
+    const dg::core::Theory sqcd = dg::io::TheoryParser(ref.theory_input).parse();
+    dg::processor::Manipulator manipulator;
+
+    // 1. Диаграмма d1 (двойной головастик 1/8): 3 спаривания по 1/6*i*e^4
+    const auto d1_qgraf = dg::io::QgrafParser(
+        "*--#[ d1:\n1/8\n*vx(F(-3),F_c(-1),V(1),V(1),V(2),V(2))\n*--#] d1:\n# QGRAF_END\n"
+    ).parse();
+    const auto d1_res = manipulator.process(sqcd, d1_qgraf);
+    ASSERT_EQ(d1_res.size(), 1U);
+    ASSERT_EQ(d1_res[0].terms.size(), 3U);
+    for (const auto& t : d1_res[0].terms) {
+        const std::string s = dg::io::Serializer::to_string(t);
+        EXPECT_EQ(s.find("1/6*i*e^4*"), 0U) << s;
+    }
+
+    // 2. Диаграмма d2 (3-глюонная вершина с антикоммутирующими операторами D):
+    // раньше полностью аннигилировала в 0 слагаемых; теперь строго 12 слагаемых (+-1/48 x6 и +-1/384 x6)!
+    const auto d2_qgraf = dg::io::QgrafParser(
+        "*--#[ d2:\n1/6\n*vx(F(-3),F_c(-1),V(1),V(2),V(3))\n*vx(V(1),V(2),V(3))\n*--#] d2:\n# QGRAF_END\n"
+    ).parse();
+    const auto d2_res = manipulator.process(sqcd, d2_qgraf);
+    ASSERT_EQ(d2_res.size(), 1U);
+    ASSERT_EQ(d2_res[0].terms.size(), 12U);
+    int count_48_pos = 0, count_48_neg = 0, count_384_pos = 0, count_384_neg = 0;
+    for (const auto& t : d2_res[0].terms) {
+        const auto* nc = static_cast<const dg::core::NumericConstant*>(t.get_components()[0].get());
+        if (nc->get_denominator() == 48 && nc->get_numerator() == 1) ++count_48_pos;
+        if (nc->get_denominator() == 48 && nc->get_numerator() == -1) ++count_48_neg;
+        if (nc->get_denominator() == 384 && nc->get_numerator() == 1) ++count_384_pos;
+        if (nc->get_denominator() == 384 && nc->get_numerator() == -1) ++count_384_neg;
+    }
+    EXPECT_EQ(count_48_pos, 3);
+    EXPECT_EQ(count_48_neg, 3);
+    EXPECT_EQ(count_384_pos, 3);
+    EXPECT_EQ(count_384_neg, 3);
+
+    // 3. Диаграмма d3 (три различные неабелевы цветовые свертки T^b T^a T^b vs T^b T^b T^a):
+    // раньше ложно склеивались в 2 слагаемых (-1/3 и -2/3); теперь все 3 сохранены с весом -1/6!
+    const auto d3_qgraf = dg::io::QgrafParser(
+        "*--#[ d3:\n1/2\n*vx(F_c(-1),F(1),V(2))\n*vx(F(-3),F_c(1),V(2),V(3),V(3))\n*--#] d3:\n# QGRAF_END\n"
+    ).parse();
+    const auto d3_res = manipulator.process(sqcd, d3_qgraf);
+    ASSERT_EQ(d3_res.size(), 1U);
+    ASSERT_EQ(d3_res[0].terms.size(), 3U);
+    for (const auto& t : d3_res[0].terms) {
+        const std::string s = dg::io::Serializer::to_string(t);
+        EXPECT_EQ(s.find("-1/6*e^4*"), 0U) << s;
+    }
+
+    // 4. Диаграмма d6 (духовая петля-головастик): специально подаем ОТРИЦАТЕЛЬНЫЙ S_qgraf = -1/2
+    // (как из кастомного стиля с <minus>), проверяя что Manipulator берет |S_qgraf| = +1/2 -> +1/24*jc|#*jc!
+    const auto d6_signed_qgraf = dg::io::QgrafParser(
+        "*--#[ d6:\n-1/2\n*vx(F(-3),F_c(-1),V(1),V(2))\n*vx(C(3),C_b_c(3),V(1),V(2))\n*--#] d6:\n# QGRAF_END\n"
+    ).parse();
+    const auto d6_res = manipulator.process(sqcd, d6_signed_qgraf);
+    ASSERT_EQ(d6_res.size(), 1U);
+    ASSERT_EQ(d6_res[0].terms.size(), 2U);
+    for (const auto& t : d6_res[0].terms) {
+        const std::string s = dg::io::Serializer::to_string(t);
+        EXPECT_EQ(s.find("1/24*e^4*"), 0U) << s;
+        EXPECT_NE(s.find("*jc|#"), std::string::npos) << s;
+    }
+
+    // 5. Диаграмма d24 (4 одинаковые кварк-глюонные вершины F#*V*F):
+    // раньше занижалась в 4! = 24 раза до 1/384 из-за лишнего 1/n!; теперь строго 1/16!
+    const auto d24_qgraf = dg::io::QgrafParser(
+        "*--#[ d24:\n1\n"
+        "*vx(F_c(-1),F(1),V(2))\n"
+        "*vx(F(-3),F_c(3),V(2))\n"
+        "*vx(F(3),F_c(4),V(5))\n"
+        "*vx(F(4),F_c(1),V(5))\n"
+        "*--#] d24:\n# QGRAF_END\n"
+    ).parse();
+    const auto d24_res = manipulator.process(sqcd, d24_qgraf);
+    ASSERT_EQ(d24_res.size(), 1U);
+    ASSERT_EQ(d24_res[0].terms.size(), 1U);
+    const std::string s_d24 = dg::io::Serializer::to_string(d24_res[0].terms[0]);
+    EXPECT_EQ(s_d24.find("1/16*e^4*"), 0U) << s_d24;
 }
 
 } // namespace

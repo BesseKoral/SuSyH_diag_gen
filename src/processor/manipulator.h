@@ -53,7 +53,10 @@ private:
 
     void apply_external_kinematics(DiagramBranch& branch, const core::Theory& theory) const;
 
-    [[nodiscard]] core::Expression finalize_expression(DiagramBranch& branch) const;
+    [[nodiscard]] core::Expression finalize_expression(
+        DiagramBranch& branch,
+        const core::NumericConstant& qgraf_symmetry_factor
+    ) const;
 };
 
 } // namespace dg::processor

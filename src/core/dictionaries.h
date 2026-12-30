@@ -6,7 +6,7 @@
 namespace dg::core::dict {
 
 // ============================================================================
-// PARTICLE TRAITS (Суперполя и токи: F, V, C, j, J, Jc)
+// PARTICLE TRAITS (Суперполя и токи: F, V, C, j, J, jc)
 // ============================================================================
 struct ParticleTraits {
     [[nodiscard]] static bool is_known(std::string_view letter) noexcept;

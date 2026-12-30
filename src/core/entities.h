@@ -234,7 +234,11 @@ public:
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
+    [[nodiscard]] bool has_conjugation(char type) const noexcept;
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept { return conjugations_; }
+    void add_conjugation(char type);
+    void remove_conjugation(char type) noexcept;
+    void clear_conjugations() noexcept;
     
     // Новый геттер
     [[nodiscard]] const std::vector<GeneratorIndex>& get_indices() const noexcept { return indices_; }
@@ -434,6 +438,8 @@ public:
     Expression type;
     std::optional<Expression> filter_s;
     std::optional<Expression> filter_h;
+    std::optional<std::vector<std::string>> raw_filter_s;
+    std::optional<std::vector<std::string>> raw_filter_h;
     std::vector<std::string> options;
     int loops{0};
     int order{0};

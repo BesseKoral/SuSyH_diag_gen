@@ -45,6 +45,19 @@ namespace {
         }
         return factors;
     }
+
+    int conjugation_rank(char c) noexcept {
+        if (c == '|') return 0;
+        if (c == '#') return 1;
+        return 2 + static_cast<int>(static_cast<unsigned char>(c));
+    }
+
+    void normalize_conjugations(std::vector<char>& conjs) {
+        std::sort(conjs.begin(), conjs.end(), [](char a, char b) noexcept {
+            return conjugation_rank(a) < conjugation_rank(b);
+        });
+        conjs.erase(std::unique(conjs.begin(), conjs.end()), conjs.end());
+    }
 }
 
 // ============================================================================
@@ -235,6 +248,9 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
       momentum_val_(momentum_val),
       qgraf_id_(qgraf_id) 
 {
+    if (number_ < 0) {
+        throw std::invalid_argument("Field::Field: number cannot be negative");
+    }
     if (point < 0 || gauge_index < 0) {
         std::abort(); 
     }
@@ -244,7 +260,7 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
     is_grassmann_odd_ = dict::ParticleTraits::is_grassmann_odd(letter_);
     is_source_ = dict::ParticleTraits::is_source(letter_);
 
-    std::sort(conjugations_.begin(), conjugations_.end());
+    normalize_conjugations(conjugations_);
 
     int temp = std::abs(momentum_val_);
     if (temp > 1) {
@@ -293,9 +309,8 @@ const std::vector<char>& Field::get_conjugations() const noexcept {
 }
 
 void Field::add_conjugation(char type) {
-    if (!has_conjugation(type)) {
-        conjugations_.push_back(type);
-    }
+    conjugations_.push_back(type);
+    normalize_conjugations(conjugations_);
 }
 
 void Field::remove_conjugation(char type) noexcept {
@@ -352,8 +367,8 @@ bool Field::is_structurally_equal(const Component& other) const {
 bool Field::is_topologically_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Field) return false;
     const auto& o = static_cast<const Field&>(other);
-    // Для топологии важны ТОЛЬКО буква и сопряжения. Индексы, точки и импульсы игнорируем!
-    return letter_ == o.letter_ && conjugations_ == o.conjugations_;
+    // Для топологии важны буква, номер поля и сопряжения. Индексы, точки и импульсы игнорируем!
+    return letter_ == o.letter_ && number_ == o.number_ && conjugations_ == o.conjugations_;
 }
 
 void Field::shift_indices(int point_shift, int gauge_shift) noexcept {
@@ -387,6 +402,7 @@ Operator::Operator(std::string letter, std::vector<char> conjugations, int point
         std::abort(); 
     }
     point_ = static_cast<unsigned int>(point);
+    normalize_conjugations(conjugations_);
 }
 
 Operator::Operator(const Operator& other)
@@ -444,7 +460,8 @@ bool Operator::has_conjugation(char type) const noexcept {
 const std::vector<char>& Operator::get_conjugations() const noexcept { return conjugations_; }
 
 void Operator::add_conjugation(char type) {
-    if (!has_conjugation(type)) conjugations_.push_back(type);
+    conjugations_.push_back(type);
+    normalize_conjugations(conjugations_);
 }
 
 void Operator::remove_conjugation(char type) noexcept {
@@ -529,7 +546,29 @@ int Constant::get_max_gauge_index() const noexcept {
 // 4. GENERATOR
 // ============================================================================
 Generator::Generator(char letter, std::vector<char> conjugations, std::vector<GeneratorIndex> indices)
-    : letter_(letter), conjugations_(std::move(conjugations)), indices_(std::move(indices)) {}
+    : letter_(letter), conjugations_(std::move(conjugations)), indices_(std::move(indices)) {
+    normalize_conjugations(conjugations_);
+}
+
+bool Generator::has_conjugation(char type) const noexcept {
+    return std::find(conjugations_.begin(), conjugations_.end(), type) != conjugations_.end();
+}
+
+void Generator::add_conjugation(char type) {
+    conjugations_.push_back(type);
+    normalize_conjugations(conjugations_);
+}
+
+void Generator::remove_conjugation(char type) noexcept {
+    auto it = std::find(conjugations_.begin(), conjugations_.end(), type);
+    if (it != conjugations_.end()) {
+        conjugations_.erase(it);
+    }
+}
+
+void Generator::clear_conjugations() noexcept {
+    conjugations_.clear();
+}
 
 ComponentType Generator::get_type() const noexcept { return ComponentType::Generator; }
 

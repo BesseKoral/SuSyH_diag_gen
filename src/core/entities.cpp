@@ -58,6 +58,18 @@ namespace {
         });
         conjs.erase(std::unique(conjs.begin(), conjs.end()), conjs.end());
     }
+
+    unsigned int shift_positive_unsigned(unsigned int val, int shift) noexcept {
+        if (val == 0U) return 0U;
+        const int shifted = static_cast<int>(val) + shift;
+        return (shifted > 0) ? static_cast<unsigned int>(shifted) : 0U;
+    }
+
+    int shift_positive_int(int val, int shift) noexcept {
+        if (val <= 0) return val;
+        const int shifted = val + shift;
+        return (shifted > 0) ? shifted : 0;
+    }
 }
 
 // ============================================================================
@@ -100,34 +112,35 @@ bool Expression::has_type(ComponentType type) const noexcept {
 
 Expression Expression::clone_without_operators() const {
     Expression result;
-    for (const auto& comp : components_){
-
+    for (const auto& comp : components_) {
         const Component* current = comp.get();
 
-        while(current->get_type() == ComponentType::Operator){
+        while (current != nullptr && current->get_type() == ComponentType::Operator) {
             const auto* op = static_cast<const Operator*>(current);
             current = op->get_argument();
         }
 
+        if (current == nullptr) {
+            throw std::logic_error("Expression::clone_without_operators: Operator has null argument");
+        }
         result.add_component(current->clone());
     }
     return result;
 }
 
 
-Expression Expression::extract_bare_fields() const{
+Expression Expression::extract_bare_fields() const {
     Expression result;
 
-    for(const auto& comp: components_){
-
+    for (const auto& comp : components_) {
         const Component* current = comp.get();
 
-        while(current->get_type() == ComponentType::Operator){
+        while (current != nullptr && current->get_type() == ComponentType::Operator) {
             const auto* op = static_cast<const Operator*>(current);
             current = op->get_argument();
         }
 
-        if(current->get_type() == ComponentType::Field){
+        if (current != nullptr && current->get_type() == ComponentType::Field) {
             result.add_component(current->clone());
         }
     }
@@ -206,10 +219,18 @@ bool Expression::is_topologically_equal(const Expression& other) const {
     return true;
 }
 
-void Expression::shift_indices(int point_shift, int gauge_shift) noexcept {
+void Expression::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
     for (auto& comp : components_) {
-        comp->shift_indices(point_shift, gauge_shift);
+        comp->shift_indices(point_shift, gauge_shift, spinor_shift);
     }
+}
+
+int Expression::get_max_point() const noexcept {
+    int max_pt = 0;
+    for (const auto& comp : components_) {
+        max_pt = std::max(max_pt, comp->get_max_point());
+    }
+    return max_pt;
 }
 
 int Expression::get_max_gauge_index() const noexcept {
@@ -218,6 +239,14 @@ int Expression::get_max_gauge_index() const noexcept {
         max_idx = std::max(max_idx, comp->get_max_gauge_index());
     }
     return max_idx;
+}
+
+int Expression::get_max_spinor_index() const noexcept {
+    int max_sp = 0;
+    for (const auto& comp : components_) {
+        max_sp = std::max(max_sp, comp->get_max_spinor_index());
+    }
+    return max_sp;
 }
 
 std::vector<Field*> Expression::get_all_fields_mut() noexcept {
@@ -263,19 +292,7 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
     is_source_ = dict::ParticleTraits::is_source(letter_);
 
     normalize_conjugations(conjugations_);
-
-    int temp = std::abs(momentum_val_);
-    if (temp > 1) {
-        for (int i = 2; i * i <= temp; ++i) {
-            while (temp % i == 0) {
-                momentum_factors_.push_back(i);
-                temp /= i;
-            }
-        }
-        if (temp > 1) {
-            momentum_factors_.push_back(temp);
-        }
-    }
+    momentum_factors_ = factorize_momentum(momentum_val_);
 }
 
 ComponentType Field::get_type() const noexcept { 
@@ -374,9 +391,14 @@ bool Field::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_ && number_ == o.number_ && conjugations_ == o.conjugations_;
 }
 
-void Field::shift_indices(int point_shift, int gauge_shift) noexcept {
-    point_ += static_cast<unsigned int>(point_shift);
-    gauge_index_ += static_cast<unsigned int>(gauge_shift);
+void Field::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    (void)spinor_shift;
+    point_ = shift_positive_unsigned(point_, point_shift);
+    gauge_index_ = shift_positive_unsigned(gauge_index_, gauge_shift);
+}
+
+int Field::get_max_point() const noexcept {
+    return static_cast<int>(point_);
 }
 
 int Field::get_max_gauge_index() const noexcept {
@@ -504,15 +526,37 @@ bool Operator::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_ && conjugations_ == o.conjugations_ && args_equal;
 }
 
-void Operator::shift_indices(int point_shift, int gauge_shift) noexcept {
-    point_ += static_cast<unsigned int>(point_shift);
-    if (argument_) {
-        argument_->shift_indices(point_shift, gauge_shift);
+void Operator::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    point_ = shift_positive_unsigned(point_, point_shift);
+    if (spinor_index_down_.has_value() && *spinor_index_down_ > 0) {
+        *spinor_index_down_ = shift_positive_int(*spinor_index_down_, spinor_shift);
     }
+    if (spinor_index_up_.has_value() && *spinor_index_up_ > 0) {
+        *spinor_index_up_ = shift_positive_int(*spinor_index_up_, spinor_shift);
+    }
+    if (argument_) {
+        argument_->shift_indices(point_shift, gauge_shift, spinor_shift);
+    }
+}
+
+int Operator::get_max_point() const noexcept {
+    const int arg_max = argument_ ? argument_->get_max_point() : 0;
+    return std::max(static_cast<int>(point_), arg_max);
 }
 
 int Operator::get_max_gauge_index() const noexcept {
     return argument_ ? argument_->get_max_gauge_index() : 0;
+}
+
+int Operator::get_max_spinor_index() const noexcept {
+    int max_sp = argument_ ? argument_->get_max_spinor_index() : 0;
+    if (spinor_index_down_.has_value()) {
+        max_sp = std::max(max_sp, *spinor_index_down_);
+    }
+    if (spinor_index_up_.has_value()) {
+        max_sp = std::max(max_sp, *spinor_index_up_);
+    }
+    return max_sp;
 }
 
 // ============================================================================
@@ -539,7 +583,7 @@ bool Constant::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const Constant&>(other);
     return letter_ == o.letter_;
 }
-void Constant::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+void Constant::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 
 int Constant::get_max_gauge_index() const noexcept {
     return 0;
@@ -595,10 +639,11 @@ bool Generator::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_ && conjugations_ == o.conjugations_;
 }
 
-void Generator::shift_indices(int point_shift, int gauge_shift) noexcept {
-    (void)point_shift; // Генераторы не имеют точек
+void Generator::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    (void)point_shift;
+    (void)spinor_shift;
     for (auto& idx : indices_) {
-        idx.value += gauge_shift;
+        idx.value = shift_positive_int(idx.value, gauge_shift);
     }
 }
 
@@ -648,7 +693,7 @@ bool ReservedConstant::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const ReservedConstant&>(other);
     return letter_ == o.letter_;
 }
-void ReservedConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+void ReservedConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 
 int ReservedConstant::get_max_gauge_index() const noexcept {
     return 0;
@@ -685,7 +730,7 @@ bool Momentum::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const Momentum&>(other);
     return letter_ == o.letter_;
 }
-void Momentum::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+void Momentum::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 
 int Momentum::get_max_gauge_index() const noexcept {
     return 0;
@@ -729,10 +774,13 @@ bool DeltaFunction::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_;
 }
 
-void DeltaFunction::shift_indices(int point_shift, int ) noexcept {
-    // У дельта-функций нет калибровочных индексов
-    point1_ += static_cast<unsigned int>(point_shift);
-    point2_ += static_cast<unsigned int>(point_shift);
+void DeltaFunction::shift_indices(int point_shift, int /*gauge_shift*/, int /*spinor_shift*/) noexcept {
+    point1_ = shift_positive_unsigned(point1_, point_shift);
+    point2_ = shift_positive_unsigned(point2_, point_shift);
+}
+
+int DeltaFunction::get_max_point() const noexcept {
+    return static_cast<int>(std::max(point1_, point2_));
 }
 
 int DeltaFunction::get_max_gauge_index() const noexcept {
@@ -785,11 +833,70 @@ bool ComplexConstant::is_structurally_equal(const Component& other) const {
 bool ComplexConstant::is_topologically_equal(const Component& other) const {
     return is_structurally_equal(other);
 }
-void ComplexConstant::shift_indices(int , int ) noexcept {
-    // Ничего не делаем
+void ComplexConstant::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    for (auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            tok.component->shift_indices(point_shift, gauge_shift, spinor_shift);
+        }
+    }
+    if (denominator_.has_value()) {
+        for (auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                tok.component->shift_indices(point_shift, gauge_shift, spinor_shift);
+            }
+        }
+    }
 }
+
+int ComplexConstant::get_max_point() const noexcept {
+    int max_pt = 0;
+    for (const auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            max_pt = std::max(max_pt, tok.component->get_max_point());
+        }
+    }
+    if (denominator_.has_value()) {
+        for (const auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                max_pt = std::max(max_pt, tok.component->get_max_point());
+            }
+        }
+    }
+    return max_pt;
+}
+
 int ComplexConstant::get_max_gauge_index() const noexcept {
-    return 0;
+    int max_idx = 0;
+    for (const auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            max_idx = std::max(max_idx, tok.component->get_max_gauge_index());
+        }
+    }
+    if (denominator_.has_value()) {
+        for (const auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                max_idx = std::max(max_idx, tok.component->get_max_gauge_index());
+            }
+        }
+    }
+    return max_idx;
+}
+
+int ComplexConstant::get_max_spinor_index() const noexcept {
+    int max_sp = 0;
+    for (const auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            max_sp = std::max(max_sp, tok.component->get_max_spinor_index());
+        }
+    }
+    if (denominator_.has_value()) {
+        for (const auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                max_sp = std::max(max_sp, tok.component->get_max_spinor_index());
+            }
+        }
+    }
+    return max_sp;
 }
 
 // ============================================================================
@@ -838,9 +945,7 @@ bool NumericConstant::is_topologically_equal(const Component& other) const {
     // Топология констант не отличается от их структуры
     return is_structurally_equal(other); 
 }
-void NumericConstant::shift_indices(int , int ) noexcept {
-    // Ничего не делаем
-}
+void NumericConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 int NumericConstant::get_max_gauge_index() const noexcept {
     return 0;
 }

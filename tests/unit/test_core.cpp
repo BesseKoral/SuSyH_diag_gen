@@ -193,4 +193,125 @@ TEST(CoreItem1_3, ExpressionParserPreservesNegativePowerInGluonPropagatorK2) {
     EXPECT_EQ(rc->get_power(), -1);
 }
 
+// ============================================================================
+// Пункт 1.4: Безопасный сдвиг индексов (point, gauge, spinor) и защита nullptr
+// ============================================================================
+
+TEST(CoreItem1_4, ZeroAbsentIndicesRemainZeroAfterShiftIndices) {
+    using namespace dg::core;
+
+    Field bare_field("F", 0, {}, 0, 0, -1);
+    bare_field.shift_indices(4, 10, 3);
+    EXPECT_EQ(bare_field.get_point(), 0U);
+    EXPECT_EQ(bare_field.get_gauge_index(), 0U);
+    EXPECT_EQ(bare_field.get_max_point(), 0);
+    EXPECT_EQ(bare_field.get_max_gauge_index(), 0);
+
+    Operator bare_op("D", {}, 0, std::nullopt, std::nullopt, std::make_unique<Field>("V", 0, std::vector<char>{}, 0, 2, 6));
+    bare_op.shift_indices(3, 5, 2);
+    EXPECT_EQ(bare_op.get_point(), 0U);
+    EXPECT_FALSE(bare_op.get_spinor_down().has_value());
+    EXPECT_FALSE(bare_op.get_spinor_up().has_value());
+    const auto* inner_f = static_cast<const Field*>(bare_op.get_argument());
+    ASSERT_NE(inner_f, nullptr);
+    EXPECT_EQ(inner_f->get_point(), 0U);
+    EXPECT_EQ(inner_f->get_gauge_index(), 7U);
+
+    Generator gen('T', {}, {{0, true}, {2, false}});
+    gen.shift_indices(1, 3, 2);
+    EXPECT_EQ(gen.get_indices()[0].value, 0);
+    EXPECT_EQ(gen.get_indices()[1].value, 5);
+
+    DeltaFunction delta('d', 1, 0, 2);
+    delta.shift_indices(3, 5, 1);
+    EXPECT_EQ(delta.get_point1(), 0U);
+    EXPECT_EQ(delta.get_point2(), 5U);
+    EXPECT_EQ(delta.get_max_point(), 5);
+}
+
+TEST(CoreItem1_4, NestedSqcdOperatorsPropagateMaxAndShiftForPointGaugeAndSpinor) {
+    // 3-глюонная вершина K1 со вложенностью 3 операторов:
+    // 1/128*e*f^1^2^3*K1*D#_1(D_1{^1}(V_1^1{6}))*V_1^2{-3}*D_1(D#_1(D_1{_1}(V_1^3{-2})))
+    dg::io::ExpressionParser parser(
+        "1/128*e*f^1^2^3*K1*D#_1(D_1{^1}(V_1^1{6}))*V_1^2{-3}*D_1(D#_1(D_1{_1}(V_1^3{-2})))", 1
+    );
+    dg::core::Expression vertex = parser.parse_expression();
+
+    EXPECT_EQ(vertex.get_max_point(), 1);
+    EXPECT_EQ(vertex.get_max_gauge_index(), 3);
+    EXPECT_EQ(vertex.get_max_spinor_index(), 1);
+
+    // Сдвигаем как 3-ю вершину диаграммы d9/d26: point +2, gauge +6, spinor +1
+    vertex.shift_indices(2, 6, 1);
+
+    EXPECT_EQ(vertex.get_max_point(), 3);
+    EXPECT_EQ(vertex.get_max_gauge_index(), 9);
+    EXPECT_EQ(vertex.get_max_spinor_index(), 2);
+
+    // Проверяем D#_3(D_3{^2}(V_3^7{6}))
+    const auto* outer_d2 = static_cast<const dg::core::Operator*>(vertex.get_components()[4].get());
+    EXPECT_EQ(outer_d2->get_point(), 3U);
+    const auto* inner_d_up = static_cast<const dg::core::Operator*>(outer_d2->get_argument());
+    ASSERT_NE(inner_d_up, nullptr);
+    EXPECT_EQ(inner_d_up->get_point(), 3U);
+    ASSERT_TRUE(inner_d_up->get_spinor_up().has_value());
+    EXPECT_EQ(*inner_d_up->get_spinor_up(), 2);
+    const auto* v1 = static_cast<const dg::core::Field*>(inner_d_up->get_argument());
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->get_point(), 3U);
+    EXPECT_EQ(v1->get_gauge_index(), 7U);
+
+    // Проверяем 3-уровневый D_3(D#_3(D_3{_2}(V_3^9{-2})))
+    const auto* d_lvl1 = static_cast<const dg::core::Operator*>(vertex.get_components()[6].get());
+    EXPECT_EQ(d_lvl1->get_point(), 3U);
+    const auto* d_lvl2 = static_cast<const dg::core::Operator*>(d_lvl1->get_argument());
+    ASSERT_NE(d_lvl2, nullptr);
+    EXPECT_EQ(d_lvl2->get_point(), 3U);
+    const auto* d_lvl3 = static_cast<const dg::core::Operator*>(d_lvl2->get_argument());
+    ASSERT_NE(d_lvl3, nullptr);
+    EXPECT_EQ(d_lvl3->get_point(), 3U);
+    ASSERT_TRUE(d_lvl3->get_spinor_down().has_value());
+    EXPECT_EQ(*d_lvl3->get_spinor_down(), 2);
+    const auto* v3 = static_cast<const dg::core::Field*>(d_lvl3->get_argument());
+    ASSERT_NE(v3, nullptr);
+    EXPECT_EQ(v3->get_point(), 3U);
+    EXPECT_EQ(v3->get_gauge_index(), 9U);
+}
+
+TEST(CoreItem1_4, ComplexConstantForwardsShiftsAndNullOperatorDoesNotCrash) {
+    using namespace dg::core;
+
+    std::vector<MathToken> num;
+    num.emplace_back(std::make_unique<Field>("F", 0, std::vector<char>{}, 1, 2, 6));
+    std::vector<MathToken> den;
+    den.emplace_back(std::make_unique<Operator>(
+        "D", std::vector<char>{}, 2, 1, std::nullopt, std::make_unique<Field>("V", 0, std::vector<char>{}, 2, 4, -3)
+    ));
+
+    ComplexConstant cc(std::move(num), std::move(den));
+    EXPECT_EQ(cc.get_max_point(), 2);
+    EXPECT_EQ(cc.get_max_gauge_index(), 4);
+    EXPECT_EQ(cc.get_max_spinor_index(), 1);
+
+    cc.shift_indices(1, 5, 2);
+    EXPECT_EQ(cc.get_max_point(), 3);
+    EXPECT_EQ(cc.get_max_gauge_index(), 9);
+    EXPECT_EQ(cc.get_max_spinor_index(), 3);
+
+    // Проверка защиты от nullptr в Operator после extract_argument()
+    auto empty_op = std::make_unique<Operator>("D", std::vector<char>{}, 1, std::nullopt, std::nullopt, std::make_unique<Field>("V"));
+    auto extracted = empty_op->extract_argument();
+    ASSERT_NE(extracted, nullptr);
+    EXPECT_EQ(empty_op->get_argument(), nullptr);
+
+    Expression expr_with_null_op;
+    expr_with_null_op.add_component(std::move(empty_op));
+    EXPECT_TRUE(expr_with_null_op.extract_bare_fields().get_components().empty());
+    EXPECT_THROW(static_cast<void>(expr_with_null_op.clone_without_operators()), std::logic_error);
+
+    // Проверка факторизации импульса в конструкторе Field
+    Field heavy_vertex_field("F", 0, {'#'}, 1, 2, 1890);
+    EXPECT_EQ((heavy_vertex_field.get_momentum_factors()), (std::vector<int>{2, 3, 3, 3, 5, 7}));
+}
+
 } // namespace

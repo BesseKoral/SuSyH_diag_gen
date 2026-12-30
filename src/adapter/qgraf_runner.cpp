@@ -11,25 +11,25 @@
 namespace dg::adapter {
 
 QgrafRunner::QgrafRunner(QgrafConfig config) : config_(std::move(config)) {
-    // Проверяем, существуют ли переданные бинарник и стилевой файл
     if (!std::filesystem::exists(config_.executable_path)) {
         throw std::invalid_argument("QgrafRunner: Executable not found at " + 
                                     config_.executable_path.string());
     }
-    if (!std::filesystem::exists(config_.style_file_path)) {
-        throw std::invalid_argument("QgrafRunner: Style file (form.sty) not found at " + 
+    if (!config_.style_file_path.empty() && !std::filesystem::exists(config_.style_file_path)) {
+        throw std::invalid_argument("QgrafRunner: Custom style file not found at " + 
                                     config_.style_file_path.string());
     }
 
-    // Преобразуем пути в абсолютные, так как мы будем менять рабочую директорию
     config_.executable_path = std::filesystem::absolute(config_.executable_path);
-    config_.style_file_path = std::filesystem::absolute(config_.style_file_path);
+    if (!config_.style_file_path.empty()) {
+        config_.style_file_path = std::filesystem::absolute(config_.style_file_path);
+    }
     config_.workspace_dir = std::filesystem::absolute(config_.workspace_dir);
 }
 
 std::string QgrafRunner::generate_diagrams(const core::Theory& theory) const {
     prepare_workspace();
-    
+    write_style_file();
     write_qgraf_dat(theory);
     write_model_mod(theory);
 
@@ -53,10 +53,35 @@ void QgrafRunner::prepare_workspace() const {
     if (!std::filesystem::exists(config_.workspace_dir)) {
         std::filesystem::create_directories(config_.workspace_dir);
     }
+}
 
-    std::filesystem::path dest_style = config_.workspace_dir / "form.sty";
-    std::filesystem::copy_file(config_.style_file_path, dest_style, 
-                               std::filesystem::copy_options::overwrite_existing);
+void QgrafRunner::write_style_file() const {
+    const std::filesystem::path dest_style = config_.workspace_dir / "dg_style.sty";
+    if (!config_.style_file_path.empty()) {
+        std::filesystem::copy_file(
+            config_.style_file_path,
+            dest_style,
+            std::filesystem::copy_options::overwrite_existing
+        );
+        return;
+    }
+
+    // Собственный кросс-версионный стилевой шаблон (совместим с QGRAF 3.6.x и 4.0.x):
+    // без удаленных в 4.0 тегов <command_loop>, без <minus> и с маркером эпилога # QGRAF_END.
+    std::ofstream out(dest_style);
+    if (!out) {
+        throw std::runtime_error("QgrafRunner: Cannot create dg_style.sty");
+    }
+    out << "<prologue>\n"
+        << "<diagram>\n"
+        << "*--#[[ d<diagram_index>:\n"
+        << "<symmetry_factor>\n"
+        << "<vertex_loop>*vx(<ray_loop><field>(<propagator_index>),<end><back>)\n"
+        << "<end><back>\n"
+        << "*--#]] d<diagram_index>:\n"
+        << "<epilogue>\n"
+        << "# QGRAF_END\n"
+        << "<exit>\n";
 }
 
 void QgrafRunner::write_qgraf_dat(const core::Theory& theory) const {
@@ -67,7 +92,7 @@ void QgrafRunner::write_qgraf_dat(const core::Theory& theory) const {
     }
 
     out << "output = 'output.txt' ;\n";
-    out << "style = 'form.sty' ;\n";
+    out << "style = 'dg_style.sty' ;\n";
     out << "model = 'model.mod' ;\n";
 
     const auto in_fields = build_external_in_entries(theory);
@@ -258,7 +283,7 @@ std::string QgrafRunner::read_output() const {
 void QgrafRunner::cleanup() const {
     std::filesystem::remove(config_.workspace_dir / "qgraf.dat");
     std::filesystem::remove(config_.workspace_dir / "model.mod");
-    std::filesystem::remove(config_.workspace_dir / "form.sty");
+    std::filesystem::remove(config_.workspace_dir / "dg_style.sty");
     std::filesystem::remove(config_.workspace_dir / "output.txt");
 }
 

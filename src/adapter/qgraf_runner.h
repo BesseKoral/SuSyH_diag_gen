@@ -21,12 +21,11 @@ struct QgrafConfig {
     // Позволяет создать конфиг, указав только папку с Qgraf
     static QgrafConfig from_qgraf_dir(
         const std::filesystem::path& qgraf_dir,
-        const std::filesystem::path& workspace = std::filesystem::current_path() / "qgraf_workspace",
+        const std::filesystem::path& workspace = std::filesystem::temp_directory_path() / "dg_qgraf_workspace",
         const std::string& executable_name = "a.out" // или "qgraf", если пользователь переименовал
     ) {
         QgrafConfig config;
         config.executable_path = std::filesystem::absolute(qgraf_dir) / executable_name;
-        config.style_file_path = std::filesystem::absolute(qgraf_dir) / "form.sty";
         config.workspace_dir = std::filesystem::absolute(workspace);
         return config;
     }
@@ -45,6 +44,7 @@ private:
 
     // --- Файловые операции в песочнице ---
     void prepare_workspace() const;
+    void write_style_file() const;
     void write_qgraf_dat(const core::Theory& theory) const;
     void write_model_mod(const core::Theory& theory) const;
     void cleanup() const;

@@ -62,15 +62,9 @@ TEST(AdapterItem3_1, EncodesAllExternalFieldsInExactTypeOrderWithExplicitMomenta
         "fake_qgraf.sh",
         "printf '# QGRAF_END\\n' > output.txt"
     );
-    const auto dummy_style = tmp.path() / "form.sty";
-    {
-        std::ofstream sty(dummy_style);
-        sty << "<prologue>\n<diagram>\n<epilogue>\n<exit>\n";
-    }
 
     dg::adapter::QgrafConfig cfg;
     cfg.executable_path = fake_qgraf;
-    cfg.style_file_path = dummy_style;
     cfg.workspace_dir = tmp.path() / "ws";
     cfg.cleanup_after_run = false;
 
@@ -106,12 +100,9 @@ TEST(AdapterItem3_1, EncodesAllExternalFieldsInExactTypeOrderWithExplicitMomenta
 TEST(AdapterItem3_1, RejectsVacuumTypeAndZeroMomentumExternalFields) {
     ScopedTempDir tmp("dg_adapter_3_1_err");
     const auto fake_qgraf = write_executable_script(tmp.path(), "fake_qgraf.sh", "exit 0");
-    const auto dummy_style = tmp.path() / "form.sty";
-    { std::ofstream sty(dummy_style); sty << "<exit>\n"; }
 
     dg::adapter::QgrafConfig cfg;
     cfg.executable_path = fake_qgraf;
-    cfg.style_file_path = dummy_style;
     cfg.workspace_dir = tmp.path() / "ws";
     dg::adapter::QgrafRunner runner(cfg);
 
@@ -127,6 +118,53 @@ TEST(AdapterItem3_1, RejectsVacuumTypeAndZeroMomentumExternalFields) {
     dg::core::Theory vacuum_theory = zero_mom_theory;
     vacuum_theory.type = dg::core::Expression{};
     EXPECT_THROW(static_cast<void>(runner.generate_diagrams(vacuum_theory)), std::invalid_argument);
+}
+
+// ============================================================================
+// Пункт 3.2: Встроенный кросс-версионный шаблон dg_style.sty без внешнего form.sty
+// ============================================================================
+
+TEST(AdapterItem3_2, GeneratesCrossVersionDgStyleWithoutExternalFormSty) {
+    ScopedTempDir tmp("dg_adapter_3_2");
+    const auto bin_dir = tmp.path() / "qgraf_bin";
+    std::filesystem::create_directories(bin_dir);
+    static_cast<void>(write_executable_script(bin_dir, "a.out", "printf '# QGRAF_END\\n' > output.txt"));
+
+    // В bin_dir НЕТ никакого form.sty — from_qgraf_dir обязан работать автономно!
+    dg::adapter::QgrafConfig cfg = dg::adapter::QgrafConfig::from_qgraf_dir(
+        bin_dir, tmp.path() / "ws", "a.out"
+    );
+    cfg.cleanup_after_run = false;
+
+    dg::adapter::QgrafRunner runner(cfg);
+    const auto theory = dg::io::TheoryParser(
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "F#_1^1{1}*F_2^1{1}\n-1/4*i*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
+    ).parse();
+
+    static_cast<void>(runner.generate_diagrams(theory));
+
+    const auto style_path = cfg.workspace_dir / "dg_style.sty";
+    ASSERT_TRUE(std::filesystem::exists(style_path));
+    const std::string style_text = dg::test_support::read_file_utf8(style_path);
+
+    EXPECT_NE(style_text.find("<symmetry_factor>"), std::string::npos);
+    EXPECT_NE(style_text.find("# QGRAF_END"), std::string::npos);
+    EXPECT_NE(style_text.find("<exit>"), std::string::npos);
+    // В стиле не должно быть тегов, удаленных в QGRAF 4.0 (<command_loop>), и не должно быть <minus>
+    EXPECT_EQ(style_text.find("<command_loop>"), std::string::npos);
+    EXPECT_EQ(style_text.find("<command_data>"), std::string::npos);
+    EXPECT_EQ(style_text.find("<minus>"), std::string::npos);
+
+    const std::string qgraf_dat = dg::test_support::read_file_utf8(cfg.workspace_dir / "qgraf.dat");
+    EXPECT_NE(qgraf_dat.find("style = 'dg_style.sty' ;"), std::string::npos) << qgraf_dat;
+
+    // Убеждаемся, что авторский form.sty удален из репозитория (соблюдение запрета редистрибуции QGRAF)
+    EXPECT_FALSE(std::filesystem::exists(
+        dg::test_support::test_data_dir() / "debug_qgraf_files" / "form.sty"
+    ));
 }
 
 } // namespace

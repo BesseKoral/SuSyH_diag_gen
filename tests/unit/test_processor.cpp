@@ -181,6 +181,38 @@ TEST(ProcessorItem4_2, ExternalKinematicsPreservesOrderAndMomentaFor3PointAndGho
     EXPECT_THROW(static_cast<void>(manipulator.process(theory_3pt, mismatched_qgraf)), std::runtime_error);
 }
 
+TEST(ProcessorItem4_2, ExternalKinematicsAppliedAfterSlotPermutationsPreventsMomentumSwap) {
+    // Регрессионный офлайн-тест на баг B-31 (пойман на игрушечной теории T-01):
+    // если вершина содержит несколько тождественных полей того же типа, что и внешняя линия
+    // (например, V*V*V с внешним V(-1) и внутренними V(1), V(2)), перестановка qgraf_id внутри вершины
+    // не имеет права оставлять внешний импульс {-1} на внутреннем источнике J!
+    const auto theory_v3 = dg::io::TheoryParser(
+        "Type:\nV_1{-1}*V_1{1}\nLoops:\n1\nOrder:\n2\n"
+        "Propagators:\nV_1{1}*V_2{1}\n1*i*e^0*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1/6*i*e*V_1{6}*V_1{-3}*V_1{-2}\n"
+    ).parse();
+
+    const auto qgraf_bubble = dg::io::QgrafParser(
+        "*--#[ d1:\n"
+        "1/2\n"
+        "*vx(V(-1), V(1), V(2))\n"
+        "*vx(V(-3), V(1), V(2))\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n"
+    ).parse();
+
+    dg::processor::Manipulator manipulator;
+    const auto res = manipulator.process(theory_v3, qgraf_bubble);
+    ASSERT_EQ(res.size(), 1U);
+    ASSERT_EQ(res[0].terms.size(), 18U);
+
+    for (const auto& term : res[0].terms) {
+        const std::string printed = dg::io::Serializer::to_string(term);
+        // Во ВСЕХ 18 спариваниях два внешних поля строго несут {-1} и {1}, а не шаблонные {6}/{-3}/{-2}!
+        EXPECT_EQ(printed.find("-1/36*e^2*V_1{-1}*V_2{1}*J_"), 0U) << printed;
+    }
+}
+
 // ============================================================================
 // Пункт 4.3: Группировка перестановок по PairingSignature и точный подсчет multiplicity
 // ============================================================================

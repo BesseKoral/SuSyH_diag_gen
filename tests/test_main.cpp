@@ -1,21 +1,15 @@
 #include <cstdlib>
-#include <iostream>
-#include <fstream>
 #include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <string>
-#include <chrono>
 
-#include "io/theory_parser.h"
-#include "adapter/qgraf_runner.h"
-#include "io/qgraf_parser.h"
-#include "io/serializer.h"
-#include "processor/manipulator.h"
-#include "core/entities.h"
+#include <diagram_generator/generator.h>
 
 int main() {
     try {
         const char* env_qgraf_dir = std::getenv("DG_QGRAF_DIR");
-        std::filesystem::path qgraf_bin_dir = (env_qgraf_dir != nullptr)
+        const std::filesystem::path qgraf_bin_dir = (env_qgraf_dir != nullptr)
             ? std::filesystem::path(env_qgraf_dir)
             : std::filesystem::path("/home/korkal/programming/Science/qgraf-3.6.10/");
 
@@ -25,7 +19,7 @@ int main() {
         const std::filesystem::path progon_file = sandbox_root / "progon.txt";
         std::filesystem::create_directories(qgraf_files_dir);
 
-        std::string raw_theory = 
+        const std::string raw_theory =
             "Type:\nF#_1^1{-1}*F_1^1{1}\nOption:\nLoops:\n2\nOrder:\n4\nPropagators:\n"
             "V_1^1{1}*V_2^1{1}\n2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}\nF#_1^1{1}*F_2^1{1}\n"
             "-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\nC|#_1^1{1}*C_2^1{1}\n"
@@ -46,50 +40,33 @@ int main() {
             "-1/12*i*e^2*f^1^2^3*f^3^4^5*C|_1^1{30}*V_1^2{-3}*V_1^4{-5}*C_1^5{-2}\n"
             "-1/12*i*e^2*f^1^2^3*f^3^4^5*C|#_1^1{30}*V_1^2{-3}*V_1^4{-5}*C_1^5{-2}\n";
 
-        std::cout << ">>> 1. Парсинг теории..." << std::endl;
-        dg::io::TheoryParser theory_parser(raw_theory);
-        dg::core::Theory theory = theory_parser.parse();
+        dg::GeneratorConfig config;
+        config.qgraf_executable = qgraf_bin_dir;
+        config.workspace_dir = qgraf_files_dir;
+        config.cleanup_workspace = false;
 
-        auto gen_start_time = std::chrono::high_resolution_clock::now();
+        std::cout << ">>> Генерация суперграфов через публичный фасад dg::DiagramGenerator..." << std::endl;
+        const dg::DiagramGenerator generator(config);
+        const dg::GenerationResult result = generator.generate_from_string(raw_theory);
 
-        std::cout << ">>> 2. Запуск Qgraf..." << std::endl;
-        dg::adapter::QgrafConfig config = dg::adapter::QgrafConfig::from_qgraf_dir(
-            qgraf_bin_dir, qgraf_files_dir, "a.out"
-        );
-        config.cleanup_after_run = false; 
-
-        dg::adapter::QgrafRunner runner(config);
-        std::string qgraf_output = runner.generate_diagrams(theory);
-
-        std::cout << ">>> 3. Парсинг вывода Qgraf..." << std::endl;
-        dg::io::QgrafParser q_parser(qgraf_output);
-        auto void_diagrams = q_parser.parse();
-
-        std::cout << ">>> 4. Аналитическая обработка (Manipulator)..." << std::endl;
-        dg::processor::Manipulator manipulator;
-        auto final_diagrams = manipulator.process(theory, void_diagrams);
-
-        auto gen_end_time = std::chrono::high_resolution_clock::now();
-        auto gen_duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(gen_end_time - gen_start_time).count();
-
-        std::cout << ">>> 5. Запись результатов в " << progon_file.string() << "..." << std::endl;
+        std::cout << ">>> Запись результатов в " << progon_file.string() << "..." << std::endl;
         std::ofstream out(progon_file);
-        
-        int total_terms = 0;
-        for (const auto& diag : final_diagrams) {
+        for (const auto& diag : result.diagrams) {
             out << diag.name << ":\n";
-            int count = 1;
-            for (const auto& term : diag.terms) {
+            std::size_t count = 1;
+            for (const auto& term_str : diag.serialized_terms) {
                 out << "  " << diag.name << "_term_" << count++ << ":\n";
-                out << "  " << dg::io::Serializer::to_string(term) << "\n\n";
-                total_terms++;
+                out << "  " << term_str << "\n\n";
             }
             out << "--------------------------------------------------\n";
         }
 
-        std::cout << "Успешно сгенерировано слагаемых без дубликатов: " << total_terms << "\n";
-        std::cout << "Чистое время генерации: " << gen_duration_ms << " мс\n";
+        std::cout << "Успешно сгенерировано слагаемых без дубликатов: " << result.total_terms << "\n";
+        std::cout << "Чистое время генерации: " << result.elapsed_ms << " мс\n";
 
+    } catch (const dg::Error& e) {
+        std::cerr << "\n[КРИТИЧЕСКАЯ ОШИБКА API]: " << e.what() << std::endl;
+        return 1;
     } catch (const std::exception& e) {
         std::cerr << "\n[КРИТИЧЕСКАЯ ОШИБКА]: " << e.what() << std::endl;
         return 1;

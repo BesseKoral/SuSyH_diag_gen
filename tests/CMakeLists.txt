@@ -20,6 +20,7 @@ add_executable(dg_tests
     unit/test_io.cpp
     unit/test_adapter.cpp
     unit/test_processor.cpp
+    unit/test_api.cpp
     integration/test_sqcd_2loop.cpp
 )
 

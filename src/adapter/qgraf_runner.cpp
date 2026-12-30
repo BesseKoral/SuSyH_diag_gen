@@ -58,6 +58,15 @@ std::optional<std::filesystem::path> QgrafConfig::find_qgraf_executable(
         if (is_executable_file(explicit_path)) {
             return std::filesystem::absolute(explicit_path);
         }
+        std::error_code ec;
+        if (std::filesystem::is_directory(explicit_path, ec)) {
+            if (is_executable_file(explicit_path / "qgraf")) {
+                return std::filesystem::absolute(explicit_path / "qgraf");
+            }
+            if (is_executable_file(explicit_path / "a.out")) {
+                return std::filesystem::absolute(explicit_path / "a.out");
+            }
+        }
         return std::nullopt;
     }
 
@@ -66,6 +75,7 @@ std::optional<std::filesystem::path> QgrafConfig::find_qgraf_executable(
         if (is_executable_file(p)) {
             return std::filesystem::absolute(p);
         }
+        return std::nullopt;
     }
 
     if (const char* env_dir = std::getenv("DG_QGRAF_DIR"); env_dir != nullptr && *env_dir != '\0') {

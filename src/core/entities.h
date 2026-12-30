@@ -262,7 +262,7 @@ private:
 // 5. Зарезервированные константы (K)
 class ReservedConstant : public Component {
 public:
-    ReservedConstant(char letter, int number, int momentum_val);
+    explicit ReservedConstant(char letter, int number = 0, int momentum_val = 0, int power = 1);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -274,6 +274,8 @@ public:
 
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
     [[nodiscard]] unsigned int get_number() const noexcept { return number_; }
+    [[nodiscard]] int get_power() const noexcept { return power_; }
+    void set_power(int power) noexcept { power_ = power; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
     void shift_indices(int point_shift, int gauge_shift) noexcept override;
     [[nodiscard]] int get_max_gauge_index() const noexcept override;    
@@ -283,6 +285,7 @@ private:
     unsigned int number_; // Защита от отрицательных номеров
     int momentum_val_;
     std::vector<int> momentum_factors_;
+    int power_{1};
 };
 
 // 6. Momentums (I)

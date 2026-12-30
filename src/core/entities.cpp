@@ -613,8 +613,11 @@ int Generator::get_max_gauge_index() const noexcept {
 // ============================================================================
 // 5. RESERVED CONSTANT
 // ============================================================================
-ReservedConstant::ReservedConstant(char letter, int number, int momentum_val)
-    : letter_(letter), momentum_val_(momentum_val), momentum_factors_(factorize_momentum(momentum_val)) 
+ReservedConstant::ReservedConstant(char letter, int number, int momentum_val, int power)
+    : letter_(letter),
+      momentum_val_(momentum_val),
+      momentum_factors_(factorize_momentum(momentum_val)),
+      power_(power)
 {
     if (number < 0) std::abort();
     number_ = static_cast<unsigned int>(number);
@@ -634,7 +637,10 @@ const std::vector<int>& ReservedConstant::get_momentum_factors() const noexcept 
 bool ReservedConstant::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::ReservedConstant) return false;
     const auto& o = static_cast<const ReservedConstant&>(other);
-    return letter_ == o.letter_ && number_ == o.number_ && momentum_val_ == o.momentum_val_;
+    return letter_ == o.letter_ &&
+           number_ == o.number_ &&
+           momentum_val_ == o.momentum_val_ &&
+           power_ == o.power_;
 }
 
 bool ReservedConstant::is_topologically_equal(const Component& other) const {

@@ -161,4 +161,36 @@ TEST(CoreItem1_2, ExpressionParserPreservesLowerQuarkGaugeIndexFromSqcdVertex) {
     EXPECT_FALSE(f_plain->is_gauge_up());
 }
 
+// ============================================================================
+// Пункт 1.3: Сохранение степени power_ в ReservedConstant (K2^-1{1})
+// ============================================================================
+
+TEST(CoreItem1_3, ReservedConstantStoresAndComparesPower) {
+    using dg::core::ReservedConstant;
+
+    ReservedConstant k_default('K', 2, 6);
+    ReservedConstant k_inv('K', 2, 6, -1);
+
+    EXPECT_EQ(k_default.get_power(), 1);
+    EXPECT_EQ(k_inv.get_power(), -1);
+    EXPECT_FALSE(k_default.is_structurally_equal(k_inv));
+    EXPECT_TRUE(k_default.is_topologically_equal(k_inv));
+
+    k_inv.set_power(1);
+    EXPECT_TRUE(k_default.is_structurally_equal(k_inv));
+}
+
+TEST(CoreItem1_3, ExpressionParserPreservesNegativePowerInGluonPropagatorK2) {
+    dg::io::ExpressionParser parser("2*i*e^0*I{1^-2}*K2^-1{1}*d_{1}{12}", 1);
+    const dg::core::Expression expr = parser.parse_expression();
+    ASSERT_EQ(expr.get_components().size(), 6U);
+
+    ASSERT_EQ(expr.get_components()[4]->get_type(), dg::core::ComponentType::ReservedConstant);
+    const auto* rc = static_cast<const dg::core::ReservedConstant*>(expr.get_components()[4].get());
+    EXPECT_EQ(rc->get_letter(), 'K');
+    EXPECT_EQ(rc->get_number(), 2U);
+    EXPECT_EQ(rc->get_momentum_value(), 1);
+    EXPECT_EQ(rc->get_power(), -1);
+}
+
 } // namespace

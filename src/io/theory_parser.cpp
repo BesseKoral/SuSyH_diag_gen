@@ -255,10 +255,12 @@ std::unique_ptr<dg::core::ReservedConstant> ExpressionParser::parse_reserved_con
         number = std::stoi(std::string(lexer_.get_next_token().value));
     }
     
-    // Игнорируем степень, если она есть (например K2^-1)
+    int power = 1;
     if (match(TokenType::Caret)) {
-        if (match(TokenType::Minus) || match(TokenType::Plus)) {}
-        expect(TokenType::Number);
+        int psign = 1;
+        if (match(TokenType::Minus)) psign = -1;
+        else if (match(TokenType::Plus)) psign = 1;
+        power = psign * std::stoi(std::string(expect(TokenType::Number).value));
     }
     
     int momentum = 0;
@@ -266,7 +268,7 @@ std::unique_ptr<dg::core::ReservedConstant> ExpressionParser::parse_reserved_con
         momentum = parse_momentum_block();
     }
     
-    return std::make_unique<dg::core::ReservedConstant>(letter, number, momentum);
+    return std::make_unique<dg::core::ReservedConstant>(letter, number, momentum, power);
 }
 
 std::unique_ptr<dg::core::Momentum> ExpressionParser::parse_momentum(const Token& id_token) {

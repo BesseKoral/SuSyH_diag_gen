@@ -1,0 +1,112 @@
+# 07. Модуль `API`, Сериализация и Система сборки
+
+← [[06_Модуль_Processor]] | [[Общая архитектура]] | Далее: [[08_Аудит_проблем_и_План_рефакторинга]] →
+
+Этот документ описывает внешний контур библиотеки: состояние публичного C++ интерфейса (`include/diagram_generator/`, `src/api/`), требования к сериализации выходных данных, а также аудит `CMakeLists.txt` и тестовой инфраструктуры.
+
+---
+
+## 1. Текущее состояние публичного API
+
+В структуре репозитория заложены три файла публичного слоя:
+- `include/diagram_generator/models.h` — **0 байт (пуст)**;
+- `include/diagram_generator/generator.h` — **0 байт (пуст)**;
+- `src/api/generator.cpp` — **0 байт (пуст)**.
+
+На данный момент точка входа фактически сэмулирована вручную внутри `tests/test_main.cpp`, который напрямую подключает внутренние заголовки `theory_parser.h`, `qgraf_runner.h`, `qgraf_parser.h`, `manipulator.h` и `entities.h`.
+
+### Что должен предоставлять чистый внешний интерфейс `dg`
+
+Поскольку библиотека создается как независимый API-модуль для другой программы, внешний пользователь **не должен** знать про `QgrafVoidDiagram`, временные файлы `model.mod` или вручную вызывать `TheoryParser` $\to$ `QgrafRunner` $\to$ `QgrafParser` $\to$ `Manipulator`.
+
+Рекомендуемый дизайн фасада в `include/diagram_generator/`:
+
+```mermaid
+flowchart LR
+    Host["Хост-программа"] -->|"строка/путь теории + настройки QGRAF"| Gen["dg::DiagramGenerator (Facade)"]
+    Gen --> TP["io::TheoryParser"]
+    Gen --> QR["adapter::QgrafRunner"]
+    Gen --> QP["io::QgrafParser"]
+    Gen --> MP["processor::Manipulator"]
+    Gen --> SER["io::Serializer"]
+    SER -->|"Готовые строки выражений + метаданные Theory"| Host
+```
+
+1. **`include/diagram_generator/models.h`** (публичные DTO / модели результата):
+   - конфигурация генератора (путь к бинарнику QGRAF, путь к `form.sty`, рабочая папка, опции QGRAF вроде `onepi`/`notadpole`, флаг очистки временных файлов);
+   - структура результата генерации `GenerationResult`:
+     - транзитные данные теории для хост-программы (`type`, `filter_s`, `filter_h`, `options`, `loops`, `order`, `propagators`);
+     - список сгенерированных диаграмм (имя топологии QGRAF `d1..dN`, топологический `symmetry_factor`, список аналитических слагаемых — как в виде AST/структур, так и в виде сериализованных строк);
+     - статистика (число топологий QGRAF, общее число слагаемых, время генерации).
+2. **`include/diagram_generator/generator.h` + `src/api/generator.cpp`**:
+   - методы высокого уровня:
+     - `generate_from_string(std::string_view theory_text)` $\to$ `GenerationResult`;
+     - `generate_from_file(const std::filesystem::path& theory_file)` $\to$ `GenerationResult`;
+     - вспомогательный метод полной сериализации в выходной текстовый поток/строку для бесшовной передачи в парсер хост-программы.
+   - единая иерархия исключений (например, `dg::ParseError`, `dg::QgrafExecutionError`, `dg::ValidationError`, наследуемые от `std::runtime_error`), гарантирующая отсутствие `std::abort()` внутри библиотеки.
+
+---
+
+## 2. Требования к Сериализатору (`AST -> String`)
+
+Сейчас сериализация написана как временная функция `component_to_string` в `tests/test_main.cpp:13-68`. При переносе ее в полноценный модуль (например, `src/io/serializer.h/.cpp`) необходимо закрыть следующие расхождения с форматом хост-программы:
+
+| Узел AST | Как печатает временный код в `test_main.cpp` | Как ДОЛЖЕН печатать боевой сериализатор |
+| :--- | :--- | :--- |
+| **`Field` / источники** | `[-2]F#_1^2{1}`, `[1]J_1^1{-3}`, `[1]Jc#|_2^6{30}`, `F_1^9{-1}` | **Без `[qgraf_id]`** в боевом режиме (оставить `[id]` только под флагом `debug_print_qgraf_ids = false`); источник духов — **`jc`**, порядок сопряжений — **`|#`** (`jc|#_2^6{30}`); сохранение `_` vs `^` у калибровочного индекса (`F_1_9{1}`) |
+| **`Operator`** | `D_1{_1}{^2}(...)` (две отдельные пары фигурных скобок при наличии обоих индексов) | `D_1{_1^2}(...)` (оба спинорных индекса внутри одной пары `{...}`, чтобы строка валидно читалась обратно `ExpressionParser`-ом!) |
+| **`ReservedConstant`** | `K2{6}` (степень потеряна) | `K2^-1{1}`, `K2{6}`, `K1` (печать `^power`, если `power != 1`) |
+| **`Momentum`** | `[UNPRINTABLE_COMPONENT]` | `I{1^-2}` (печать импульса и `^power` внутри `{...}` при `power != 1`) |
+| **`DeltaFunction`** | `[UNPRINTABLE_COMPONENT]` | `d_{1}{12}` |
+| **`ComplexConstant`** | `[UNPRINTABLE_COMPONENT]` | `<...>`, `<...>/<...>` (обход потока `MathToken`) |
+| **`Constant`** | `e^4*i` (алфавитный порядок из `std::map`) | Желательно канонический порядок `i*e^4` (как во входном файле и эталоне `2 петли SQCD (1).txt`) |
+| **`NumericConstant`** | `4/3`, `-1/8`, `1` | Дробь `num/den` или целое `num`. Уточнить правило для `1` и `-1` (печатать `1*...` / `-1*...` или унарный `-...`) |
+
+> [!TIP] Золотой инвариант Round-Trip тестирования
+> Для любого выражения из входного файла теории (`Type`, `FilterS`/`FilterH`, `Propagators`, `Vertexes`) должно выполняться свойство **Round-Trip**:
+> $$\text{ parse}(\text{serialize}(\text{parse}(S))) \equiv \text{parse}(S).$$
+> Наличие полноценного сериализатора сразу позволит написать автоматические unit-тесты на парсер и `Core`!
+
+---
+
+## 3. Аудит системы сборки CMake (`CMakeLists.txt`)
+
+### 3.1. Как устроена сборка сейчас
+- Корневой `CMakeLists.txt`: задает C++17 (`CMAKE_CXX_STANDARD 17`, `CMAKE_CXX_STANDARD_REQUIRED ON`), экспортирует `compile_commands.json`, подключает `src` и `tests`.
+- `src/CMakeLists.txt`:
+  - собирает статическую библиотеку `dg_core` со строгими флагами предупреждений (`-Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Wsign-conversion -Wnull-dereference -Wformat=2`);
+  - выставляет `target_include_directories(dg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})`, делая все внутренние папки `src/` публичными.
+- `tests/CMakeLists.txt`:
+  - создает исполняемый файл `run_tests`, перечисляя в `add_executable` **все `.cpp` файлы из `src/` повторно**, и одновременно линкует `target_link_libraries(run_tests PRIVATE dg_core)`!
+
+### 3.2. Проблемы в CMake и тестах
+
+1. **Двойная компиляция всех исходников в `tests/CMakeLists.txt`**:
+   Поскольку `run_tests` включает все `src/*/*.cpp` напрямую в свои `SOURCES`, каждый файл библиотеки компилируется дважды (один раз для `libdg_core.a` со строгими флагами `-Werror -Wconversion`, второй раз для `run_tests` с ослабленными флагами), а линкер берет объектные файлы напрямую из `run_tests`, игнорируя `libdg_core.a`! Достаточно оставить в `add_executable(run_tests test_main.cpp)` только файлы самих тестов и линковать `dg_core`.
+2. **Утечка внутренних заголовков вместо `include/`**:
+   `dg_core` экспортирует `PUBLIC` директорию `src/`, а папка `include/` вообще не подключена к `target_include_directories`! Правильная схема для библиотеки:
+   - `PUBLIC` — `${CMAKE_SOURCE_DIR}/include` (только публичный API `diagram_generator/...`);
+   - `PRIVATE` (или `PUBLIC` только для внутренней таргет-библиотеки при тестировании white-box unit-тестами) — `${CMAKE_CURRENT_SOURCE_DIR}` (`src/`).
+3. **Непереносимые хардкод-пути в `tests/test_main.cpp:82-84`**:
+   ```cpp
+   std::filesystem::path qgraf_bin_dir = "/home/korkal/programming/Science/qgraf-3.6.10/";
+   std::filesystem::path qgraf_files_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/debug_qgraf_files/";
+   std::filesystem::path progon_dir = "/home/korkal/programming/Science/diag_gen_ref/tests/Test_progon/";
+   ```
+   При запуске на другой машине или из другой папки тест упадет. Путь к QGRAF должен браться из переменной окружения (`DG_QGRAF_DIR`) или CMake-опции, а пути к тестовым данным — относительно `CMAKE_CURRENT_SOURCE_DIR` / `PROJECT_SOURCE_DIR`.
+4. **Отсутствие автоматических проверок (assertions) в `ctest`**:
+   `add_test(NAME SimpleCoreTests COMMAND run_tests)` считает тест пройденным, просто если программа не выбросила исключение (`return 0`), даже когда она сгенерировала 78 неверных слагаемых вместо 306 эталонных! При этом в репозитории **уже лежит идеальный эталон** `tests/Test_progon/2 петли SQCD (1).txt`, по которому можно автоматически сверять количество слагаемых, коэффициенты и структуру каждой диаграммы.
+5. **Пустая единица трансляции `src/api/generator.cpp` (0 байт) под `-Wpedantic -Werror`**:
+   Файл включен в `DG_SOURCES` в `src/CMakeLists.txt`. Стандарт ISO C++ запрещает полностью пустые единицы трансляции, поэтому на строгих компиляторах сочетание `-Wpedantic -Werror` вызовет ошибку сборки до реализации фасада API (или добавления минимального символа/заглушки).
+
+---
+
+## 4. Чеклист по модулю `API`, сериализации и сборке
+
+- [x] Базовый каркас CMake со строгими флагами компилятора на `dg_core`
+- [x] Интеграционный стенд `test_main.cpp` и эталонный файл `2 петли SQCD (1).txt`
+- [ ] Реализовать `dg::io::Serializer` для всех 9 типов `Component` (с Round-Trip тестами)
+- [ ] Спроектировать и заполнить `include/diagram_generator/models.h`, `include/diagram_generator/generator.h` и `src/api/generator.cpp`
+- [ ] Убрать повторную компиляцию `src/**/*.cpp` из `tests/CMakeLists.txt` и настроить `target_include_directories` на `include/`
+- [ ] Убрать захардкоженные пути `/home/korkal/...` из тестов
+- [ ] Написать модульные тесты (на `Core`, `Lexer`/`TheoryParser`, `QgrafParser`, `Manipulator` без вызова внешнего бинарника QGRAF — на готовом `tests/debug_qgraf_files/output.txt`!) и интеграционный регрессионный тест сверки с эталоном `2 петли SQCD (1).txt`

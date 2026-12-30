@@ -167,4 +167,103 @@ TEST(AdapterItem3_2, GeneratesCrossVersionDgStyleWithoutExternalFormSty) {
     ));
 }
 
+// ============================================================================
+// Пункт 3.3: Предпусковая валидация модели, лимит 80 символов и dg_model.qgf
+// ============================================================================
+
+TEST(AdapterItem3_3, WritesCompactDgModelQgfWithin80CharsEvenFor8ValentGhostVertex) {
+    ScopedTempDir tmp("dg_adapter_3_3_ok");
+    const auto fake_qgraf = write_executable_script(
+        tmp.path(), "fake_qgraf.sh", "printf '# QGRAF_END\\n' > output.txt"
+    );
+
+    dg::adapter::QgrafConfig cfg;
+    cfg.executable_path = fake_qgraf;
+    cfg.workspace_dir = tmp.path() / "ws";
+    cfg.qgraf_options = {"onepi", "notadpole"};
+    cfg.cleanup_after_run = false;
+
+    dg::adapter::QgrafRunner runner(cfg);
+
+    // 8-валентная вершина C|# (худший случай по длине имен) + зеркальный дубликат пропагатора [F, F#]
+    const auto theory = dg::io::TheoryParser(
+        "Type:\nC|#_1^1{-1}*C_1^1{1}\nLoops:\n3\n"
+        "Propagators:\n"
+        "C|#_1^1{1}*C_2^1{1}\n-1/4*i*I{1^-2}*D#_2(D_1(d_{1}{12}))\n"
+        "C_1^1{1}*C|#_2^1{1}\n-1/4*i*I{1^-2}*D#_2(D_1(d_{1}{12}))\n"
+        "Vertexes:\n"
+        "1*e^6*C|#_1^1{2}*C|#_1^2{3}*C|#_1^3{5}*C|#_1^4{7}*C|#_1^5{11}*C|#_1^6{13}*C|#_1^7{17}*C_1^8{-510510}\n"
+    ).parse();
+
+    static_cast<void>(runner.generate_diagrams(theory));
+
+    const auto model_path = cfg.workspace_dir / "dg_model.qgf";
+    ASSERT_TRUE(std::filesystem::exists(model_path));
+    const std::string model_text = dg::test_support::read_file_utf8(model_path);
+    EXPECT_NE(model_text.find("[C_b_c,C,-]"), std::string::npos) << model_text;
+    EXPECT_NE(model_text.find("[C,C_b_c,C_b_c,C_b_c,C_b_c,C_b_c,C_b_c,C_b_c]"), std::string::npos) << model_text;
+
+    // Каждая строка qgraf.dat и dg_model.qgf строго <= 80 символов
+    std::istringstream mstream(model_text);
+    for (std::string line; std::getline(mstream, line);) {
+        EXPECT_LE(line.size(), 80U) << line;
+    }
+
+    const std::string qgraf_dat = dg::test_support::read_file_utf8(cfg.workspace_dir / "qgraf.dat");
+    EXPECT_NE(qgraf_dat.find("model = 'dg_model.qgf' ;"), std::string::npos) << qgraf_dat;
+    EXPECT_NE(qgraf_dat.find("options = onepi, notadpole ;"), std::string::npos) << qgraf_dat;
+}
+
+TEST(AdapterItem3_3, PreFlightValidationRejectsInvalidValenceMixingParityAndKinematics) {
+    ScopedTempDir tmp("dg_adapter_3_3_err");
+    const auto fake_qgraf = write_executable_script(tmp.path(), "fake_qgraf.sh", "exit 0");
+
+    dg::adapter::QgrafConfig cfg;
+    cfg.executable_path = fake_qgraf;
+    cfg.workspace_dir = tmp.path() / "ws";
+    dg::adapter::QgrafRunner runner(cfg);
+
+    // 1. legs + 2 * loops < 3 (2 внешние линии при 0 петлях)
+    const auto tree_2pt = dg::io::TheoryParser(
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n0\n"
+        "Propagators:\nF#_1^1{1}*F_2^1{1}\n-1/4*i*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
+    ).parse();
+    EXPECT_THROW(static_cast<void>(runner.generate_diagrams(tree_2pt)), std::invalid_argument);
+
+    // 2. Валентность вершины 2 (< 3)
+    const auto valence_2 = dg::io::TheoryParser(
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nF#_1^1{1}*F_2^1{1}\n-1/4*i*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1*e*F#_1^1{2}*F_1_1{-2}\n"
+    ).parse();
+    EXPECT_THROW(static_cast<void>(runner.generate_diagrams(valence_2)), std::invalid_argument);
+
+    // 3. Валентность вершины 9 (> 8)
+    const auto valence_9 = dg::io::TheoryParser(
+        "Type:\nV_1^1{-1}*V_1^1{1}\nLoops:\n4\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1*e*V_1^1{2}*V_1^2{3}*V_1^3{5}*V_1^4{7}*V_1^5{11}*V_1^6{13}*V_1^7{17}*V_1^8{19}*V_1^9{-23}\n"
+    ).parse();
+    EXPECT_THROW(static_cast<void>(runner.generate_diagrams(valence_9)), std::invalid_argument);
+
+    // 4. Явное смешивание пропагаторов ([V, F] и [V, V] делят одно поле V)
+    const auto mixed_props = dg::io::TheoryParser(
+        "Type:\nV_1^1{-1}*V_1^1{1}\nLoops:\n1\n"
+        "Propagators:\n"
+        "V_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "V_1^1{1}*F_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
+    ).parse();
+    EXPECT_THROW(static_cast<void>(runner.generate_diagrams(mixed_props)), std::invalid_argument);
+
+    // 5. Разная грассманова четность концов пропагатора ([V, C])
+    const auto mixed_parity_prop = dg::io::TheoryParser(
+        "Type:\nV_1^1{-1}*V_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*C_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "Vertexes:\n1/4*i*e*f^1^2^3*C|_1^1{6}*V_1^2{-3}*C#_1^3{-2}\n"
+    ).parse();
+    EXPECT_THROW(static_cast<void>(runner.generate_diagrams(mixed_parity_prop)), std::invalid_argument);
+}
+
 } // namespace

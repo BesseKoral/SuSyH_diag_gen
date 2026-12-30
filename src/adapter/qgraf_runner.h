@@ -13,6 +13,7 @@ struct QgrafConfig {
     std::filesystem::path executable_path; 
     std::filesystem::path style_file_path;
     std::filesystem::path workspace_dir;   
+    std::vector<std::string> qgraf_options{"onepi"};
     
     bool cleanup_after_run{true};          
     bool verbose_debug{false};
@@ -46,7 +47,8 @@ private:
     void prepare_workspace() const;
     void write_style_file() const;
     void write_qgraf_dat(const core::Theory& theory) const;
-    void write_model_mod(const core::Theory& theory) const;
+    void write_model_file(const core::Theory& theory) const;
+    void validate_theory_for_qgraf(const core::Theory& theory) const;
     void cleanup() const;
     void print_debug_files() const; // Вывод файлов в консоль
 

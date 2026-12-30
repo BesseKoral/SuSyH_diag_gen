@@ -5,8 +5,9 @@
 #include <stdexcept>
 #include <iostream>
 #include <cstdlib>
-#include <algorithm> // Для std::sort
-#include <set>       // <--- ДОБАВЛЕНО ДЛЯ ФИЛЬТРАЦИИ ДУБЛИКАТОВ
+#include <algorithm>
+#include <set>
+#include <utility>
 
 namespace dg::adapter {
 
@@ -28,10 +29,11 @@ QgrafRunner::QgrafRunner(QgrafConfig config) : config_(std::move(config)) {
 }
 
 std::string QgrafRunner::generate_diagrams(const core::Theory& theory) const {
+    validate_theory_for_qgraf(theory);
     prepare_workspace();
     write_style_file();
     write_qgraf_dat(theory);
-    write_model_mod(theory);
+    write_model_file(theory);
 
     // Выводим файлы в консоль для дебага, если флаг включен
     if (config_.verbose_debug) {
@@ -84,93 +86,200 @@ void QgrafRunner::write_style_file() const {
         << "<exit>\n";
 }
 
+namespace {
+
+void check_qgraf_line_length(std::string_view line, const char* file_label) {
+    if (line.size() > 80U) {
+        throw std::invalid_argument(
+            std::string("QgrafRunner: Line in ") + file_label +
+            " exceeds QGRAF 80-character limit (" + std::to_string(line.size()) + " chars): " +
+            std::string(line)
+        );
+    }
+}
+
+void write_checked_line(std::ofstream& out, const std::string& line, const char* file_label) {
+    check_qgraf_line_length(line, file_label);
+    out << line << '\n';
+}
+
+} // namespace
+
+void QgrafRunner::validate_theory_for_qgraf(const core::Theory& theory) const {
+    const auto in_entries = build_external_in_entries(theory);
+    if (theory.loops < 0) {
+        throw std::invalid_argument("QgrafRunner: Number of loops cannot be negative");
+    }
+
+    const size_t legs = in_entries.size();
+    if (legs + 2U * static_cast<size_t>(theory.loops) < 3U) {
+        throw std::invalid_argument(
+            "QgrafRunner: QGRAF requires legs + 2 * loops >= 3 (got legs=" +
+            std::to_string(legs) + ", loops=" + std::to_string(theory.loops) + ")"
+        );
+    }
+
+    if (theory.propagators.empty()) {
+        throw std::invalid_argument("QgrafRunner: Theory must contain at least one propagator");
+    }
+    if (theory.vertexes.empty()) {
+        throw std::invalid_argument("QgrafRunner: Theory must contain at least one vertex");
+    }
+
+    std::set<std::pair<std::string, std::string>> seen_prop_pairs;
+    std::set<std::string> claimed_prop_fields;
+
+    for (const auto& prop : theory.propagators) {
+        const auto fields_expr = prop.fields.extract_bare_fields();
+        const auto& comps = fields_expr.get_components();
+        if (comps.size() != 2U) {
+            throw std::invalid_argument(
+                "QgrafRunner: Each propagator must contain exactly 2 bare fields, got " +
+                std::to_string(comps.size())
+            );
+        }
+
+        const auto* f1 = static_cast<const core::Field*>(comps[0].get());
+        const auto* f2 = static_cast<const core::Field*>(comps[1].get());
+        if (f1->is_grassmann_odd() != f2->is_grassmann_odd()) {
+            throw std::invalid_argument(
+                "QgrafRunner: Propagator cannot connect fields of different Grassmann parity ('" +
+                get_qgraf_field_name(*f1) + "' and '" + get_qgraf_field_name(*f2) + "')"
+            );
+        }
+
+        const std::string n1 = get_qgraf_field_name(*f1);
+        const std::string n2 = get_qgraf_field_name(*f2);
+        const auto canonical_pair = (n1 <= n2) ? std::make_pair(n1, n2) : std::make_pair(n2, n1);
+
+        if (!seen_prop_pairs.insert(canonical_pair).second) {
+            continue; // Точный дубликат [A,B] или [B,A] просто дедуплицируется
+        }
+
+        if (claimed_prop_fields.count(n1) > 0U || claimed_prop_fields.count(n2) > 0U) {
+            throw std::invalid_argument(
+                "QgrafRunner: Explicit propagator mixing is forbidden in QGRAF ('" + n1 + "', '" + n2 + "')"
+            );
+        }
+        claimed_prop_fields.insert(n1);
+        claimed_prop_fields.insert(n2);
+    }
+
+    for (const auto& vertex : theory.vertexes) {
+        const auto fields_expr = vertex.content.extract_bare_fields();
+        const size_t degree = fields_expr.get_components().size();
+        if (degree < 3U || degree > 8U) {
+            throw std::invalid_argument(
+                "QgrafRunner: Vertex valence must be between 3 and 8 for QGRAF, got " +
+                std::to_string(degree)
+            );
+        }
+    }
+}
+
 void QgrafRunner::write_qgraf_dat(const core::Theory& theory) const {
-    std::filesystem::path dat_path = config_.workspace_dir / "qgraf.dat";
+    const std::filesystem::path dat_path = config_.workspace_dir / "qgraf.dat";
     std::ofstream out(dat_path);
     if (!out) {
         throw std::runtime_error("QgrafRunner: Cannot create qgraf.dat");
     }
 
-    out << "output = 'output.txt' ;\n";
-    out << "style = 'dg_style.sty' ;\n";
-    out << "model = 'model.mod' ;\n";
+    write_checked_line(out, "output = 'output.txt' ;", "qgraf.dat");
+    write_checked_line(out, "style = 'dg_style.sty' ;", "qgraf.dat");
+    write_checked_line(out, "model = 'dg_model.qgf' ;", "qgraf.dat");
 
     const auto in_fields = build_external_in_entries(theory);
-
-    out << "in = ";
+    std::string in_line = "in = ";
     for (size_t i = 0; i < in_fields.size(); ++i) {
-        out << in_fields[i] << (i + 1 == in_fields.size() ? "" : ", ");
+        in_line += in_fields[i];
+        if (i + 1U < in_fields.size()) {
+            in_line += ", ";
+        }
     }
-    out << " ;\n";
-    out << "out = ;\n";
+    in_line += " ;";
+    // Если с пробелами после запятых строка длиннее 80 символов, ужимаем разделитель до ','
+    if (in_line.size() > 80U) {
+        in_line = "in = ";
+        for (size_t i = 0; i < in_fields.size(); ++i) {
+            in_line += in_fields[i];
+            if (i + 1U < in_fields.size()) {
+                in_line += ',';
+            }
+        }
+        in_line += " ;";
+    }
+    write_checked_line(out, in_line, "qgraf.dat");
+    write_checked_line(out, "out = ;", "qgraf.dat");
+    write_checked_line(out, "loops = " + std::to_string(theory.loops) + " ;", "qgraf.dat");
+    write_checked_line(out, "loop_momentum = k ;", "qgraf.dat");
 
-    out << "loops = " << theory.loops << " ;\n";
-    out << "loop_momentum = k ;\n";
-    
-    // Жестко задаем onepi для Qgraf, игнорируя theory.options программы
-    out << "options = onepi ;\n";
+    std::string opt_line = "options = ";
+    for (size_t i = 0; i < config_.qgraf_options.size(); ++i) {
+        opt_line += config_.qgraf_options[i];
+        if (i + 1U < config_.qgraf_options.size()) {
+            opt_line += ", ";
+        }
+    }
+    opt_line += (config_.qgraf_options.empty() ? ";" : " ;");
+    write_checked_line(out, opt_line, "qgraf.dat");
 }
 
-void QgrafRunner::write_model_mod(const core::Theory& theory) const {
-    std::filesystem::path mod_path = config_.workspace_dir / "model.mod";
+void QgrafRunner::write_model_file(const core::Theory& theory) const {
+    const std::filesystem::path mod_path = config_.workspace_dir / "dg_model.qgf";
     std::ofstream out(mod_path);
     if (!out) {
-        throw std::runtime_error("QgrafRunner: Cannot create model.mod");
+        throw std::runtime_error("QgrafRunner: Cannot create dg_model.qgf");
     }
 
-    out << "% Propagators\n";
-    std::set<std::string> seen_props;
-    
+    write_checked_line(out, "% Propagators", "dg_model.qgf");
+    std::set<std::pair<std::string, std::string>> seen_props;
+
     for (const auto& prop : theory.propagators) {
-        auto fields_expr = prop.fields.extract_bare_fields();
+        const auto fields_expr = prop.fields.extract_bare_fields();
         const auto& comps = fields_expr.get_components();
-        
-        if (comps.size() != 2) continue;
 
         const auto* f1 = static_cast<const core::Field*>(comps[0].get());
         const auto* f2 = static_cast<const core::Field*>(comps[1].get());
 
-        char sign = f1->is_grassmann_odd() ? '-' : '+';
+        const std::string n1 = get_qgraf_field_name(*f1);
+        const std::string n2 = get_qgraf_field_name(*f2);
+        const auto canonical_pair = (n1 <= n2) ? std::make_pair(n1, n2) : std::make_pair(n2, n1);
 
-        // Собираем строку пропагатора
-        std::string prop_str = "[" + get_qgraf_field_name(*f1) + ", " 
-                             + get_qgraf_field_name(*f2) + ", " + sign + "]";
-                             
-        // Записываем только если такой строки еще не было
-        if (seen_props.insert(prop_str).second) {
-            out << prop_str << "\n";
+        if (seen_props.insert(canonical_pair).second) {
+            const char sign = f1->is_grassmann_odd() ? '-' : '+';
+            const std::string prop_str = "[" + n1 + "," + n2 + "," + sign + "]";
+            write_checked_line(out, prop_str, "dg_model.qgf");
         }
     }
 
-    out << "\n% Vertices\n";
+    out << '\n';
+    write_checked_line(out, "% Vertices", "dg_model.qgf");
     std::set<std::string> seen_verts;
-    
+
     for (const auto& vertex : theory.vertexes) {
-        auto fields_expr = vertex.content.extract_bare_fields();
+        const auto fields_expr = vertex.content.extract_bare_fields();
         const auto& comps = fields_expr.get_components();
-        
-        if (comps.empty()) continue;
 
         std::vector<std::string> v_fields;
-        for (size_t i = 0; i < comps.size(); ++i) {
-            const auto* f = static_cast<const core::Field*>(comps[i].get());
+        v_fields.reserve(comps.size());
+        for (const auto& comp : comps) {
+            const auto* f = static_cast<const core::Field*>(comp.get());
             v_fields.push_back(get_qgraf_field_name(*f));
         }
-        
-        // Сортируем поля по алфавиту! 
-        // Теперь [V, F_conj, F] и [F_conj, V, F] будут идентичны для сета.
+
         std::sort(v_fields.begin(), v_fields.end());
 
         std::string vert_str = "[";
         for (size_t i = 0; i < v_fields.size(); ++i) {
             vert_str += v_fields[i];
-            if (i + 1 < v_fields.size()) vert_str += ", ";
+            if (i + 1U < v_fields.size()) {
+                vert_str += ',';
+            }
         }
-        vert_str += "]";
+        vert_str += ']';
 
-        // Записываем только уникальные топологии
         if (seen_verts.insert(vert_str).second) {
-            out << vert_str << "\n";
+            write_checked_line(out, vert_str, "dg_model.qgf");
         }
     }
 }
@@ -240,7 +349,7 @@ void QgrafRunner::print_debug_files() const {
     std::cout << "Executable: " << config_.executable_path.string() << "\n";
     
     print_file(config_.workspace_dir / "qgraf.dat");
-    print_file(config_.workspace_dir / "model.mod");
+    print_file(config_.workspace_dir / "dg_model.qgf");
 }
 
 void QgrafRunner::execute_qgraf() const {
@@ -282,7 +391,7 @@ std::string QgrafRunner::read_output() const {
 
 void QgrafRunner::cleanup() const {
     std::filesystem::remove(config_.workspace_dir / "qgraf.dat");
-    std::filesystem::remove(config_.workspace_dir / "model.mod");
+    std::filesystem::remove(config_.workspace_dir / "dg_model.qgf");
     std::filesystem::remove(config_.workspace_dir / "dg_style.sty");
     std::filesystem::remove(config_.workspace_dir / "output.txt");
 }

@@ -32,11 +32,12 @@ flowchart LR
     SER -->|"Готовые строки выражений + метаданные Theory"| Host
 ```
 
-1. **`include/diagram_generator/models.h`** (публичные DTO / модели результата):
-   - конфигурация генератора (путь к бинарнику QGRAF, путь к `form.sty`, рабочая папка, опции QGRAF вроде `onepi`/`notadpole`, флаг очистки временных файлов);
-   - структура результата генерации `GenerationResult`:
-     - транзитные данные теории для хост-программы (`type`, `filter_s`, `filter_h`, `options`, `loops`, `order`, `propagators`);
-     - список сгенерированных диаграмм (имя топологии QGRAF `d1..dN`, топологический `symmetry_factor`, список аналитических слагаемых — как в виде AST/структур, так и в виде сериализованных строк);
+1. **`include/diagram_generator/models.h` + публичные заголовки модели данных (`entities.h`, `dictionaries.h`, `serializer.h`)**:
+   - чистая модель данных AST (`dg::core::Theory`, `Propagator`, `Expression`, `Component` и его 9 подклассов с методами экспорта `get_momentum_factors()`, `ComplexConstant::get_numerator()` и др.) выносится в публичные заголовки `include/diagram_generator/`, не имеющие ни одной зависимости от QGRAF, файловых адаптеров или внутреннего `Manipulator`;
+   - конфигурация генератора (`dg::GeneratorConfig`: путь к бинарнику QGRAF или автопоиск, рабочая папка, топологические опции QGRAF вроде `onepi`/`notadpole`, флаг очистки временных файлов, настройки `SerializeOptions`);
+   - структура результата генерации `dg::GenerationResult`:
+     - объект `dg::core::Theory` со всеми транзитными данными для хост-программы (`type`, сырые строки `raw_filter_s`/`raw_filter_h`, `options`, `loops`, `order`, `propagators`);
+     - список сгенерированных диаграмм (имя топологии QGRAF `d1..dN`, топологический `symmetry_factor`, список аналитических слагаемых **одновременно** и в виде C++ AST `std::vector<core::Expression>`, и в виде готовых сериализованных строк `std::vector<std::string>`);
      - статистика (число топологий QGRAF, общее число слагаемых, время генерации).
 2. **`include/diagram_generator/generator.h` + `src/api/generator.cpp`**:
    - методы высокого уровня:
@@ -59,8 +60,8 @@ flowchart LR
 | **`Momentum`** | `[UNPRINTABLE_COMPONENT]` | `I{1^-2}` (печать импульса и `^power` внутри `{...}` при `power != 1`) |
 | **`DeltaFunction`** | `[UNPRINTABLE_COMPONENT]` | `d_{1}{12}` |
 | **`ComplexConstant`** | `[UNPRINTABLE_COMPONENT]` | `<...>`, `<...>/<...>` (обход потока `MathToken`) |
-| **`Constant`** | `e^4*i` (алфавитный порядок из `std::map`) | Желательно канонический порядок `i*e^4` (как во входном файле и эталоне `2 петли SQCD (1).txt`) |
-| **`NumericConstant`** | `4/3`, `-1/8`, `1` | Дробь `num/den` или целое `num`. Уточнить правило для `1` и `-1` (печатать `1*...` / `-1*...` или унарный `-...`) |
+| **`Constant`** | `e^4*i` (алфавитный порядок из `std::map`) | `Serializer` печатает компоненты строго в порядке их следования в `Expression` (сохраняя `e^0` в пропагаторах), а канонический порядок `i*e^4` формирует `Manipulator::finalize_expression` |
+| **`NumericConstant`** | `4/3`, `-1/8`, `1` | Всегда явная дробь `num/den` или целое `num` (`1*...`, `-1*...`), так как в грамматике `FOCGMD` унарный минус без числа (`-i*...`) синтаксически невалиден |
 
 > [!TIP] Золотой инвариант Round-Trip тестирования
 > Для любого выражения из входного файла теории (`Type`, `FilterS`/`FilterH`, `Propagators`, `Vertexes`) должно выполняться свойство **Round-Trip**:

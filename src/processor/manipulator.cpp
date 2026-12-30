@@ -130,7 +130,7 @@ MatchedDiagram Manipulator::match_and_branch(
             branch.theory_indices.push_back(candidates[i][indices[i]].second);
         }
 
-        if (theory.order <= 0 || branch_order == theory.order) {
+        if ((!theory.has_order && theory.order <= 0) || branch_order == theory.order) {
             matched.branches.push_back(std::move(branch));
         }
 
@@ -234,10 +234,20 @@ void Manipulator::apply_external_kinematics(DiagramBranch& branch, const core::T
             }
 
             if (!f->is_topologically_equal(*target_ext)) {
+                auto format_field_name = [](const core::Field& field) {
+                    std::string name = field.get_letter();
+                    if (field.get_number() != 0) {
+                        name += std::to_string(field.get_number());
+                    }
+                    for (char c : field.get_conjugations()) {
+                        name += c;
+                    }
+                    return name;
+                };
                 throw std::runtime_error(
-                    "Manipulator::apply_external_kinematics: External ray '" + f->get_letter() +
+                    "Manipulator::apply_external_kinematics: External ray '" + format_field_name(*f) +
                     "' with qgraf_id=" + std::to_string(id) +
-                    " does not match expected external field '" + target_ext->get_letter() + "' in Type:"
+                    " does not match expected external field '" + format_field_name(*target_ext) + "' in Type:"
                 );
             }
 

@@ -183,6 +183,88 @@ TEST(IoItem2_2, TheoryParserPreservesRawHostFilterAndRejectsMalformedSections) {
     EXPECT_THROW(static_cast<void>(TheoryParser(missing_vertexes).parse()), std::runtime_error);
 }
 
+TEST(IoItem2_2, ExpressionParserSupportsNumberedFieldsAndRejectsSeparatedOrZeroSuffixes) {
+    using namespace dg::core;
+    using dg::io::ExpressionParser;
+    using dg::io::Serializer;
+
+    // 1. Позитивные случаи: F1, F2, F12, F1#_1^1{-1}, jc1 и их точный Round-Trip
+    const Expression expr = ExpressionParser("F1#_1^1{-1}*F2_2_3{1}*F12{6}*jc1|#_4^5{-2}", 1).parse_expression();
+    ASSERT_EQ(expr.get_components().size(), 4U);
+
+    const auto* f1 = static_cast<const Field*>(expr.get_components()[0].get());
+    EXPECT_EQ(f1->get_letter(), "F");
+    EXPECT_EQ(f1->get_number(), 1);
+    EXPECT_EQ((f1->get_conjugations()), (std::vector<char>{'#'}));
+    EXPECT_EQ(f1->get_point(), 1U);
+    EXPECT_EQ(f1->get_gauge_index(), 1U);
+    EXPECT_TRUE(f1->is_gauge_up());
+    EXPECT_EQ(f1->get_momentum_value(), -1);
+
+    const auto* f2 = static_cast<const Field*>(expr.get_components()[1].get());
+    EXPECT_EQ(f2->get_letter(), "F");
+    EXPECT_EQ(f2->get_number(), 2);
+    EXPECT_EQ(f2->get_point(), 2U);
+    EXPECT_EQ(f2->get_gauge_index(), 3U);
+    EXPECT_FALSE(f2->is_gauge_up());
+    EXPECT_EQ(f2->get_momentum_value(), 1);
+
+    const auto* f12 = static_cast<const Field*>(expr.get_components()[2].get());
+    EXPECT_EQ(f12->get_letter(), "F");
+    EXPECT_EQ(f12->get_number(), 12);
+    EXPECT_EQ(f12->get_momentum_value(), 6);
+
+    const auto* jc1 = static_cast<const Field*>(expr.get_components()[3].get());
+    EXPECT_EQ(jc1->get_letter(), "jc");
+    EXPECT_EQ(jc1->get_number(), 1);
+    EXPECT_TRUE(jc1->is_source());
+    EXPECT_TRUE(jc1->is_grassmann_odd());
+    EXPECT_EQ((jc1->get_conjugations()), (std::vector<char>{'|', '#'}));
+
+    EXPECT_EQ(Serializer::to_string(expr), "F1#_1^1{-1}*F2_2_3{1}*F12{6}*jc1|#_4^5{-2}");
+
+    // 2. Негативные случаи: пробел "F 1", явный ноль "F0"/"F00", переполнение int
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F 1", 1).parse_expression()), std::runtime_error);
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F0", 1).parse_expression()), std::runtime_error);
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F00_1{1}", 1).parse_expression()), std::runtime_error);
+    EXPECT_THROW(static_cast<void>(ExpressionParser("F99999999999999", 1).parse_expression()), std::runtime_error);
+}
+
+TEST(IoItem2_2, TheoryParserTracksExplicitOrderPresence) {
+    using dg::io::Serializer;
+    using dg::io::TheoryParser;
+
+    const std::string with_order_zero =
+        "Type:\nF#_1^1{-1}*F_1_1{1}\nOption:\nLoops:\n1\nOrder:\n0\n"
+        "Propagators:\nF#_1^1{1}*F_2^1{1}\n-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1/6*i*e^0*y^1^2^3*F_1_1{6}*F_1_2{-3}*F_1_3{-2}\n";
+    const dg::core::Theory parsed_zero = TheoryParser(with_order_zero).parse();
+    EXPECT_EQ(parsed_zero.order, 0);
+    EXPECT_TRUE(parsed_zero.has_order);
+
+    const std::string serialized_zero = Serializer::to_string(parsed_zero);
+    EXPECT_EQ(serialized_zero, with_order_zero);
+    EXPECT_NE(serialized_zero.find("Order:\n0\n"), std::string::npos);
+    const dg::core::Theory reparsed_zero = TheoryParser(serialized_zero).parse();
+    EXPECT_EQ(reparsed_zero.order, 0);
+    EXPECT_TRUE(reparsed_zero.has_order);
+
+    const std::string without_order =
+        "Type:\nF#_1^1{-1}*F_1_1{1}\nOption:\nLoops:\n1\n"
+        "Propagators:\nF#_1^1{1}*F_2^1{1}\n-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1/6*i*e^0*y^1^2^3*F_1_1{6}*F_1_2{-3}*F_1_3{-2}\n";
+    const dg::core::Theory parsed_omitted = TheoryParser(without_order).parse();
+    EXPECT_EQ(parsed_omitted.order, 0);
+    EXPECT_FALSE(parsed_omitted.has_order);
+
+    const std::string serialized_omitted = Serializer::to_string(parsed_omitted);
+    EXPECT_EQ(serialized_omitted, without_order);
+    EXPECT_EQ(serialized_omitted.find("Order:"), std::string::npos);
+    const dg::core::Theory reparsed_omitted = TheoryParser(serialized_omitted).parse();
+    EXPECT_EQ(reparsed_omitted.order, 0);
+    EXPECT_FALSE(reparsed_omitted.has_order);
+}
+
 // ============================================================================
 // Пункт 2.3: Усиление QgrafParser (многострочный *vx, суффиксы _b/_c и маркер эпилога)
 // ============================================================================

@@ -453,6 +453,7 @@ public:
     int order{0};
     std::vector<Propagator> propagators;
     std::vector<Vertex> vertexes;
+    bool has_order{false};
 };
 
 } // namespace dg::core

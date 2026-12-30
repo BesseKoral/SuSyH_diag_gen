@@ -147,20 +147,50 @@ std::vector<dg::core::MathToken> ExpressionParser::parse_math_tokens_until(Token
 
 std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_token) {
     std::string letter = std::string(id_token.value);
-    
-    // 1. Сопряжения
+
+    // 1. Номер поля (например, F1, F2, jc1) — только при строгом примыкании без пробела
+    int number = 0;
+    const Token next = lexer_.peek_token();
+    if (next.is(TokenType::Number) && next.column == id_token.column + id_token.value.size()) {
+        const Token num_token = lexer_.get_next_token();
+        const std::string num_str(num_token.value);
+        size_t consumed = 0;
+        long long parsed_num = 0;
+        try {
+            parsed_num = std::stoll(num_str, &consumed, 10);
+        } catch (const std::exception&) {
+            throw std::runtime_error("Синтаксическая ошибка (строка " + std::to_string(num_token.line) +
+                                     ", колонка " + std::to_string(num_token.column) +
+                                     "): некорректный номер поля '" + letter + num_str + "'");
+        }
+        if (consumed != num_str.size() ||
+            parsed_num > static_cast<long long>(std::numeric_limits<int>::max())) {
+            throw std::runtime_error("Синтаксическая ошибка (строка " + std::to_string(num_token.line) +
+                                     ", колонка " + std::to_string(num_token.column) +
+                                     "): номер поля '" + letter + num_str + "' выходит за пределы int");
+        }
+        if (parsed_num <= 0) {
+            throw std::runtime_error("Синтаксическая ошибка (строка " + std::to_string(num_token.line) +
+                                     ", колонка " + std::to_string(num_token.column) +
+                                     "): нулевой номер поля '" + letter + num_str +
+                                     "' не поддерживается (допустимы номера 1..INT_MAX)");
+        }
+        number = static_cast<int>(parsed_num);
+    }
+
+    // 2. Сопряжения
     std::vector<char> conjs;
     while (lexer_.peek_token().is(TokenType::Hash) || lexer_.peek_token().is(TokenType::Pipe)) {
         conjs.push_back(lexer_.get_next_token().value[0]);
     }
     
-    // 2. Точка (всегда идет первым подчеркиванием)
+    // 3. Точка (всегда идет первым подчеркиванием)
     int point = 0;
     if (match(TokenType::Underscore)) {
         point = std::stoi(std::string(expect(TokenType::Number).value));
     }
     
-    // 3. Калибровочный индекс (может быть верхним ^ или нижним вторым _)
+    // 4. Калибровочный индекс (может быть верхним ^ или нижним вторым _)
     int gauge_idx = 0;
     bool is_gauge_up = true;
     if (match(TokenType::Caret)) {
@@ -171,15 +201,14 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
         is_gauge_up = false;
     }
     
-    // 4. Импульс
+    // 5. Импульс
     int momentum = 0;
     if (lexer_.peek_token().is(TokenType::LBrace)) {
         momentum = parse_momentum_block();
     }
     
-    // Номер (number) нам больше не нужен, передаем 0
     return std::make_unique<dg::core::Field>(
-        letter, 0, conjs, point, gauge_idx, momentum, std::nullopt, is_gauge_up
+        letter, number, conjs, point, gauge_idx, momentum, std::nullopt, is_gauge_up
     );
 }
 
@@ -558,6 +587,7 @@ void TheoryParser::parse_order_section(dg::core::Theory& theory, size_t& current
         throw std::runtime_error("TheoryParser: секция Order: должна содержать целое число порядка");
     }
     theory.order = parse_strict_non_negative_int(lines_[current_idx].text, lines_[current_idx].number, "Order:");
+    theory.has_order = true;
     current_idx++;
 }
 

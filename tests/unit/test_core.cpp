@@ -390,4 +390,53 @@ TEST(CoreItem1_5, ExpressionStructuralEqualityRespectsGrassmannAnticommutingOrde
     EXPECT_TRUE(d2_a.is_structurally_equal(d2_b));
 }
 
+// ============================================================================
+// Пункт 1.6: Кросс-проверка XOR-правила четности операторов D и глубокого копирования AST
+// ============================================================================
+
+TEST(CoreItem1_6, OperatorGrassmannParityXorRulesAcrossBosonsGhostsAndDelta) {
+    // D{_1}(V) -> odd (нечетный оператор на четном поле)
+    const auto d_single_v = dg::io::ExpressionParser("D_1{_1}(V_1^3{-2})", 1).parse_expression();
+    EXPECT_TRUE(d_single_v.get_components()[0]->is_grassmann_odd());
+
+    // D#(D{^1}(V)) -> odd (четный D#^2 поверх нечетного D{^1}(V))
+    const auto d2_d_v = dg::io::ExpressionParser("D#_1(D_1{^1}(V_1^1{6}))", 1).parse_expression();
+    EXPECT_TRUE(d2_d_v.get_components()[0]->is_grassmann_odd());
+
+    // D(D#(D{_1}(V))) -> odd (два квадратичных оператора не меняют нечетность D{_1}(V))
+    const auto d2_d2_d_v = dg::io::ExpressionParser("D_1(D#_1(D_1{_1}(V_1^3{-2})))", 1).parse_expression();
+    EXPECT_TRUE(d2_d2_d_v.get_components()[0]->is_grassmann_odd());
+
+    // D(D#(d_{1}{12})) -> even (пропагатор материи/духов)
+    const auto d2_d2_delta = dg::io::ExpressionParser("D_1(D#_2(d_{1}{12}))", 1).parse_expression();
+    EXPECT_FALSE(d2_d2_delta.get_components()[0]->is_grassmann_odd());
+
+    // D{_1}(C) -> even (нечетный оператор XOR нечетный дух = четная комбинация!)
+    const auto d_single_ghost = dg::io::ExpressionParser("D_1{_1}(C_1^1{6})", 1).parse_expression();
+    EXPECT_FALSE(d_single_ghost.get_components()[0]->is_grassmann_odd());
+
+    // D(C) -> odd (четный D^2 XOR нечетный дух = нечетная комбинация!)
+    const auto d2_ghost = dg::io::ExpressionParser("D_1(C_1^1{6})", 1).parse_expression();
+    EXPECT_TRUE(d2_ghost.get_components()[0]->is_grassmann_odd());
+}
+
+TEST(CoreItem1_6, DeepCopyIsolationForExpressionOperatorAndComplexConstant) {
+    dg::core::Expression orig = dg::io::ExpressionParser(
+        "<K1+I{1^2}>/<K2{6}>*D#_1(D_1{^1}(V_1^1{6}))", 1
+    ).parse_expression();
+
+    dg::core::Expression copy = orig;
+    EXPECT_TRUE(orig.is_structurally_equal(copy));
+
+    // Сдвигаем индексы только в копии -> оригинал обязан остаться нетронутым
+    copy.shift_indices(3, 5, 2);
+    EXPECT_FALSE(orig.is_structurally_equal(copy));
+    EXPECT_EQ(orig.get_max_point(), 1);
+    EXPECT_EQ(orig.get_max_gauge_index(), 1);
+    EXPECT_EQ(orig.get_max_spinor_index(), 1);
+    EXPECT_EQ(copy.get_max_point(), 4);
+    EXPECT_EQ(copy.get_max_gauge_index(), 6);
+    EXPECT_EQ(copy.get_max_spinor_index(), 3);
+}
+
 } // namespace

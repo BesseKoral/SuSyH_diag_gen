@@ -180,4 +180,76 @@ TEST(ProcessorItem4_2, ExternalKinematicsPreservesOrderAndMomentaFor3PointAndGho
     EXPECT_THROW(static_cast<void>(manipulator.process(theory_3pt, mismatched_qgraf)), std::runtime_error);
 }
 
+// ============================================================================
+// Пункт 4.3: Группировка перестановок по PairingSignature и точный подсчет multiplicity
+// ============================================================================
+
+TEST(ProcessorItem4_3, PairingSignatureGroupsDoubleTadpole24PermutationsInto3PairingsOfMultiplicity8) {
+    // Топология d1 2-петлевой SQCD: 1 вершина F#*V*V*V*V*F с двумя самозамыканиями V(1)-V(1) и V(2)-V(2)
+    dg::core::Expression v = dg::io::ExpressionParser(
+        "1/6*i*e^4*T^1_2^3*T^4_3^5*T^6_5^7*T^8_7^9*F#_1^2{-1}*V_1^1{-3}*V_1^4{-5}*V_1^6{-7}*V_1^8{-9}*F_1_9{1}",
+        1
+    ).parse_expression();
+    auto fields = v.get_all_fields_mut();
+    ASSERT_EQ(fields.size(), 6U);
+    fields[0]->set_qgraf_id(-1);
+    fields[1]->set_qgraf_id(1);
+    fields[2]->set_qgraf_id(1);
+    fields[3]->set_qgraf_id(2);
+    fields[4]->set_qgraf_id(2);
+    fields[5]->set_qgraf_id(-3);
+
+    dg::processor::DiagramBranch base;
+    base.vertices.push_back(std::move(v));
+    base.theory_indices.push_back(0U);
+
+    dg::processor::Manipulator manipulator;
+    const auto branches = manipulator.generate_permutations(base);
+
+    // По теореме Вика из 4! = 24 перестановок слотов получается строго 3 спаривания с кратностью 8 каждое (3 * 8 = 24)
+    ASSERT_EQ(branches.size(), 3U);
+    std::int64_t sum_mult = 0;
+    for (const auto& b : branches) {
+        EXPECT_EQ(b.multiplicity, 8);
+        sum_mult += b.multiplicity;
+    }
+    EXPECT_EQ(sum_mult, 24);
+}
+
+TEST(ProcessorItem4_3, PairingSignatureGroups3GluonParallelEdges36PermutationsInto6PairingsOfMultiplicity6) {
+    // Топология d2: вершина F#*V^3*F соединена тремя параллельными глюонными линиями (1,2,3) с 3-глюонной вершиной V^3
+    dg::core::Expression v1 = dg::io::ExpressionParser(
+        "1/3*i*e^3*T^1_2^3*T^4_3^5*T^6_5^7*F#_1^2{-1}*V_1^1{-3}*V_1^4{-5}*V_1^6{-7}*F_1_7{1}", 1
+    ).parse_expression();
+    auto f1 = v1.get_all_fields_mut();
+    ASSERT_EQ(f1.size(), 5U);
+    f1[0]->set_qgraf_id(-1);
+    f1[1]->set_qgraf_id(1);
+    f1[2]->set_qgraf_id(2);
+    f1[3]->set_qgraf_id(3);
+    f1[4]->set_qgraf_id(-3);
+
+    dg::core::Expression v2 = dg::io::ExpressionParser(
+        "-1/16*e*f^8^9^10*K2{6}*D#_2(D_2{^1}(V_2^8{6}))*V_2^9{-3}*D_2{_1}(V_2^10{-2})", 1
+    ).parse_expression();
+    auto f2 = v2.get_all_fields_mut();
+    ASSERT_EQ(f2.size(), 3U);
+    f2[0]->set_qgraf_id(1);
+    f2[1]->set_qgraf_id(2);
+    f2[2]->set_qgraf_id(3);
+
+    dg::processor::DiagramBranch base;
+    base.vertices.push_back(std::move(v1));
+    base.vertices.push_back(std::move(v2));
+
+    dg::processor::Manipulator manipulator;
+    const auto branches = manipulator.generate_permutations(base);
+
+    // 3! * 3! = 36 индексных перестановок -> ровно 6 биекций между 3 слотами V1 и 3 слотами V2, каждая с mult = 6!
+    ASSERT_EQ(branches.size(), 6U);
+    for (const auto& b : branches) {
+        EXPECT_EQ(b.multiplicity, 6);
+    }
+}
+
 } // namespace

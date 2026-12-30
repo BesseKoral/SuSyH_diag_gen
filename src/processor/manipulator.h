@@ -10,16 +10,16 @@ namespace dg::processor {
 
 struct DiagramBranch {
     std::vector<core::Expression> vertices;
-    std::vector<size_t> theory_indices; // Индексы теории для факториала (1/n!)
+    std::vector<size_t> theory_indices;
+    std::int64_t multiplicity{1}; // Кратность эквивалентных спариваний Вика внутри ветки
 };
 
 struct MatchedDiagram {
-    std::string name;                                  
-    // symmetry_factor сохраняем только для истории, в расчетах он БОЛЬШЕ НЕ УЧАСТВУЕТ
-    core::NumericConstant symmetry_factor{1, 1}; 
+    std::string name;
+    core::NumericConstant symmetry_factor{1, 1};
 
-    std::vector<DiagramBranch> branches; 
-    std::vector<core::Expression> terms; 
+    std::vector<DiagramBranch> branches;
+    std::vector<core::Expression> terms;
 };
 
 class Manipulator {
@@ -29,6 +29,12 @@ public:
     [[nodiscard]] std::vector<MatchedDiagram> process(
         const core::Theory& theory, 
         const std::vector<io::QgrafVoidDiagram>& qgraf_diagrams
+    ) const;
+
+    // Группирует все \prod (m_{v,g}!) внутривершинных перестановок тождественных полей
+    // по канонической сигнатуре ребер PairingSignature с точным подсчетом кратности multiplicity.
+    [[nodiscard]] std::vector<DiagramBranch> generate_permutations(
+        const DiagramBranch& base_branch
     ) const;
 
 private:
@@ -44,10 +50,6 @@ private:
     ) const;
 
     void apply_index_shifts(DiagramBranch& branch) const;
-
-    [[nodiscard]] std::vector<DiagramBranch> generate_permutations(
-        const DiagramBranch& base_branch
-    ) const;
 
     void apply_external_kinematics(DiagramBranch& branch, const core::Theory& theory) const;
 

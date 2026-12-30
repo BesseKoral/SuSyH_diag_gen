@@ -351,82 +351,135 @@ void Manipulator::apply_external_kinematics(DiagramBranch& branch, const core::T
     }
 }
 
-struct FieldGroup {
-    std::vector<core::Field*> fields;
+struct IntraVertexGroup {
+    std::vector<size_t> slot_indices;
     std::vector<std::vector<int>> all_id_permutations;
 };
+
+using PairingSignature = std::vector<std::pair<int, int>>;
 
 std::vector<DiagramBranch> Manipulator::generate_permutations(
     const DiagramBranch& base_branch
 ) const {
-    DiagramBranch current_branch = base_branch; 
-    std::vector<FieldGroup> groups;
+    DiagramBranch current_branch = base_branch;
+    current_branch.multiplicity = 1;
+
+    std::vector<core::Field*> flat_fields;
+    std::vector<IntraVertexGroup> groups;
 
     for (auto& vertex : current_branch.vertices) {
-        std::map<std::string, std::vector<core::Field*>> local_groups;
+        std::map<std::string, std::vector<size_t>> local_groups;
         auto fields = vertex.get_all_fields_mut();
         for (auto* f : fields) {
+            if (!f->get_qgraf_id().has_value()) {
+                throw std::logic_error("Manipulator::generate_permutations: Field is missing qgraf_id");
+            }
+            const size_t slot_u = flat_fields.size();
+            flat_fields.push_back(f);
+
             std::string key = f->get_letter();
-            auto conjs = f->get_conjugations();
-            std::sort(conjs.begin(), conjs.end());
-            for (char c : conjs) key += c;
-            local_groups[key].push_back(f);
+            if (f->get_number() != 0) {
+                key += '#';
+                key += std::to_string(f->get_number());
+            }
+            key += ':';
+            for (char c : f->get_conjugations()) {
+                key += c;
+            }
+            local_groups[key].push_back(slot_u);
         }
 
-        for (auto& [key, f_vec] : local_groups) {
-            if (f_vec.size() > 1) {
-                FieldGroup group;
-                group.fields = std::move(f_vec);
+        for (auto& [key, slot_vec] : local_groups) {
+            if (slot_vec.size() > 1U) {
+                IntraVertexGroup group;
+                group.slot_indices = std::move(slot_vec);
+
                 std::vector<int> ids;
-                for (auto* f : group.fields) ids.push_back(f->get_qgraf_id().value());
+                ids.reserve(group.slot_indices.size());
+                for (size_t u : group.slot_indices) {
+                    ids.push_back(*flat_fields[u]->get_qgraf_id());
+                }
                 std::sort(ids.begin(), ids.end());
-                
+
+                // Перебираем ВСЕ m! индексных перестановок слотов (даже при совпадающих id самозамыканий!)
                 std::vector<size_t> p_indices(ids.size());
-                std::iota(p_indices.begin(), p_indices.end(), 0);
-                
+                std::iota(p_indices.begin(), p_indices.end(), 0U);
                 do {
                     std::vector<int> current_perm;
                     current_perm.reserve(ids.size());
                     for (size_t idx : p_indices) {
                         current_perm.push_back(ids[idx]);
                     }
-                    group.all_id_permutations.push_back(current_perm);
+                    group.all_id_permutations.push_back(std::move(current_perm));
                 } while (std::next_permutation(p_indices.begin(), p_indices.end()));
-                
+
                 groups.push_back(std::move(group));
             }
         }
     }
 
     std::vector<DiagramBranch> result_branches;
-    size_t num_groups = groups.size();
-    
-    if (num_groups == 0) {
-        result_branches.push_back(current_branch);
+    const size_t num_groups = groups.size();
+    if (num_groups == 0U) {
+        result_branches.push_back(std::move(current_branch));
         return result_branches;
     }
 
-    std::vector<size_t> indices(num_groups, 0);
+    std::map<PairingSignature, size_t> sig_to_branch_idx;
+    std::vector<size_t> indices(num_groups, 0U);
     bool done = false;
 
-    // Генерируем все перестановки. Локальная фильтрация дубликатов здесь удалена,
-    // так как алгебраическое слияние в главном цикле сделает всё безупречно!
     while (!done) {
-        for (size_t i = 0; i < num_groups; ++i) {
-            const auto& current_ids = groups[i].all_id_permutations[indices[i]];
-            for (size_t f_idx = 0; f_idx < groups[i].fields.size(); ++f_idx) {
-                groups[i].fields[f_idx]->set_qgraf_id(current_ids[f_idx]);
+        for (size_t g_idx = 0; g_idx < num_groups; ++g_idx) {
+            const auto& current_ids = groups[g_idx].all_id_permutations[indices[g_idx]];
+            for (size_t k = 0; k < groups[g_idx].slot_indices.size(); ++k) {
+                flat_fields[groups[g_idx].slot_indices[k]]->set_qgraf_id(current_ids[k]);
             }
         }
 
-        result_branches.push_back(current_branch);
+        // Строим каноническую сигнатуру спаривания слотов PairingSignature
+        std::map<int, std::vector<int>> internal_endpoints;
+        PairingSignature sig;
+        sig.reserve(flat_fields.size());
 
-        for (size_t k = num_groups; k > 0; --k) {
-            size_t i = k - 1;
-            indices[i]++;
-            if (indices[i] < groups[i].all_id_permutations.size()) break;
-            indices[i] = 0;
-            if (i == 0) done = true;
+        for (size_t u = 0; u < flat_fields.size(); ++u) {
+            const int cid = *flat_fields[u]->get_qgraf_id();
+            if (cid < 0) {
+                sig.emplace_back(cid, static_cast<int>(u));
+            } else {
+                internal_endpoints[cid].push_back(static_cast<int>(u));
+            }
+        }
+
+        for (const auto& [cid, endpoints] : internal_endpoints) {
+            if (endpoints.size() != 2U) {
+                throw std::runtime_error(
+                    "Manipulator::generate_permutations: Internal propagator id=" +
+                    std::to_string(cid) + " does not have exactly 2 endpoints"
+                );
+            }
+            sig.emplace_back(
+                std::min(endpoints[0], endpoints[1]),
+                std::max(endpoints[0], endpoints[1])
+            );
+        }
+        std::sort(sig.begin(), sig.end());
+
+        auto [it, inserted] = sig_to_branch_idx.emplace(std::move(sig), result_branches.size());
+        if (inserted) {
+            DiagramBranch representative = current_branch;
+            representative.multiplicity = 1;
+            result_branches.push_back(std::move(representative));
+        } else {
+            result_branches[it->second].multiplicity += 1;
+        }
+
+        for (size_t k = num_groups; k > 0U; --k) {
+            const size_t g_idx = k - 1U;
+            indices[g_idx]++;
+            if (indices[g_idx] < groups[g_idx].all_id_permutations.size()) break;
+            indices[g_idx] = 0U;
+            if (g_idx == 0U) done = true;
         }
     }
 

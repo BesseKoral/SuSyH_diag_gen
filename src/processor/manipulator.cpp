@@ -182,6 +182,23 @@ std::vector<std::pair<core::Expression, size_t>> Manipulator::find_and_inject_ma
     return matched_vertices;
 }
 
+namespace {
+
+int get_coupling_order_e(const core::Expression& expr) noexcept {
+    int total_power = 0;
+    for (const auto& comp : expr.get_components()) {
+        if (comp->get_type() == core::ComponentType::Constant) {
+            const auto* cc = static_cast<const core::Constant*>(comp.get());
+            if (cc->get_letter() == 'e') {
+                total_power += cc->get_power();
+            }
+        }
+    }
+    return total_power;
+}
+
+} // namespace
+
 MatchedDiagram Manipulator::match_and_branch(
     const io::QgrafVoidDiagram& qgraf_diag, 
     const core::Theory& theory
@@ -210,12 +227,17 @@ MatchedDiagram Manipulator::match_and_branch(
         branch.vertices.reserve(num_vertices);
         branch.theory_indices.reserve(num_vertices);
         
+        int branch_order = 0;
         for (size_t i = 0; i < num_vertices; ++i) {
-            branch.vertices.push_back(candidates[i][indices[i]].first);
+            const auto& v_expr = candidates[i][indices[i]].first;
+            branch_order += get_coupling_order_e(v_expr);
+            branch.vertices.push_back(v_expr);
             branch.theory_indices.push_back(candidates[i][indices[i]].second);
         }
-        
-        matched.branches.push_back(std::move(branch));
+
+        if (theory.order <= 0 || branch_order == theory.order) {
+            matched.branches.push_back(std::move(branch));
+        }
 
         for (size_t k = num_vertices; k > 0; --k) {
             size_t i = k - 1;
@@ -229,12 +251,14 @@ MatchedDiagram Manipulator::match_and_branch(
 }
 
 void Manipulator::apply_index_shifts(DiagramBranch& branch) const {
-    int current_gauge_shift = 0;
-    int current_point_shift = 0;
+    int point_offset = 0;
+    int gauge_offset = 0;
+    int spinor_offset = 0;
     for (auto& vertex : branch.vertices) {
-        vertex.shift_indices(current_point_shift, current_gauge_shift);
-        current_gauge_shift = vertex.get_max_gauge_index();
-        current_point_shift++;
+        vertex.shift_indices(point_offset, gauge_offset, spinor_offset);
+        point_offset = std::max(point_offset, vertex.get_max_point());
+        gauge_offset = std::max(gauge_offset, vertex.get_max_gauge_index());
+        spinor_offset = std::max(spinor_offset, vertex.get_max_spinor_index());
     }
 }
 

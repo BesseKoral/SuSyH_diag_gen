@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include <diagram_generator/generator.h>
+
 #include "adapter/qgraf_runner.h"
 #include "core/dictionaries.h"
 #include "core/entities.h"
@@ -1011,6 +1013,47 @@ TEST(Sqcd2LoopIntegration, LiveQgrafEndToEndMatchesAll306ReferenceTermsWithExact
     const auto diagrams = manipulator.process(theory, void_diagrams);
 
     verify_full_2loop_sqcd_result(diagrams, ref_data);
+}
+
+// ============================================================================
+// Пункт 5.4: Сквозной вызов публичного фасада dg::DiagramGenerator::generate_from_string
+//            на живом qgraf-3.6.10 со полной знаковой биекцией 234 == 234 мономов
+// ============================================================================
+
+TEST(Sqcd2LoopIntegration, PublicGeneratorFacadeMatchesAll306ReferenceTermsWithExactSignedBijection) {
+    const auto qgraf_exe = find_live_qgraf_for_integration();
+    if (!qgraf_exe.has_value()) {
+        GTEST_SKIP() << "Локальный бинарник QGRAF не найден — сквозной тест фасада SQCD пропущен.";
+    }
+
+    const auto ref_data = dg::test_support::load_sqcd_2loop_reference();
+
+    dg::GeneratorConfig cfg;
+    cfg.qgraf_executable = *qgraf_exe;
+    cfg.workspace_dir = std::filesystem::temp_directory_path() / "dg_sqcd_2loop_facade_ws";
+    cfg.cleanup_workspace = true;
+
+    const dg::DiagramGenerator generator(cfg);
+    const dg::GenerationResult result = generator.generate_from_string(ref_data.theory_input);
+
+    ASSERT_EQ(result.diagrams.size(), 31U);
+    ASSERT_EQ(result.total_terms, 309U);
+
+    std::vector<dg::processor::MatchedDiagram> adapted;
+    adapted.reserve(result.diagrams.size());
+    for (const auto& gd : result.diagrams) {
+        ASSERT_EQ(gd.terms.size(), gd.serialized_terms.size());
+        for (std::size_t i = 0; i < gd.terms.size(); ++i) {
+            EXPECT_EQ(dg::io::Serializer::to_string(gd.terms[i]), gd.serialized_terms[i]);
+        }
+        dg::processor::MatchedDiagram md;
+        md.name = gd.name;
+        md.symmetry_factor = gd.symmetry_factor;
+        md.terms = gd.terms;
+        adapted.push_back(std::move(md));
+    }
+
+    verify_full_2loop_sqcd_result(adapted, ref_data);
 }
 
 } // namespace

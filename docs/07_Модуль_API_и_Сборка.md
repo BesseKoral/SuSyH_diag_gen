@@ -106,9 +106,9 @@ flowchart LR
 
 - [x] Базовый каркас CMake со строгими флагами компилятора на `dg_core`
 - [x] Интеграционный стенд `test_main.cpp` и эталонный файл `2 петли SQCD (1).txt`
-- [ ] Реализовать `dg::io::Serializer` для всех 9 типов `Component` (с Round-Trip тестами)
-- [ ] Спроектировать и заполнить `include/diagram_generator/models.h`, `include/diagram_generator/generator.h` и `src/api/generator.cpp`
-- [ ] Убрать повторную компиляцию `src/**/*.cpp` из `tests/CMakeLists.txt` и настроить `target_include_directories` на `include/`
-- [ ] Убрать захардкоженные пути `/home/korkal/...` из тестов и удалить из репозитория копию авторского `tests/debug_qgraf_files/form.sty`
-- [ ] Написать автономные модульные и регрессионные тесты без вызова внешнего бинарника QGRAF (на готовом `tests/debug_qgraf_files/output.txt` со сверкой против эталона `2 петли SQCD (1).txt`), а живой тест `QgrafRunner` запускать условно при наличии локального `qgraf`
-- [ ] Добавить `scripts/setup_qgraf.sh` для локальной установки/компиляции `stable`-версии QGRAF пользователем и оформить лицензионное уведомление в `LICENSE` / `README.md` (см. [[09_Лицензия_версии_и_поставка_Qgraf]])
+- [x] Реализовать `dg::io::Serializer` для всех 9 типов `Component` (с Round-Trip тестами)
+- [x] Спроектировать и заполнить `include/diagram_generator/models.h`, `include/diagram_generator/generator.h` и `src/api/generator.cpp`
+- [x] Убрать повторную компиляцию `src/**/*.cpp` из `tests/CMakeLists.txt` и настроить `target_include_directories` на `include/`
+- [x] Убрать захардкоженные пути `/home/korkal/...` из тестов и удалить из репозитория копию авторского `tests/debug_qgraf_files/form.sty`
+- [x] Написать автономные модульные и регрессионные тесты без вызова внешнего бинарника QGRAF (на готовом `tests/debug_qgraf_files/output.txt` со сверкой против эталона `2 петли SQCD (1).txt`), а живой тест `QgrafRunner` запускать условно при наличии локального `qgraf`
+- [x] Добавить `scripts/setup_qgraf.sh` для локальной установки/компиляции `stable`-версии QGRAF пользователем и оформить лицензионное уведомление в `LICENSE` / `README.md` (см. [[09_Лицензия_версии_и_поставка_Qgraf]])

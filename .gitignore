@@ -1,5 +1,6 @@
 build/
-cmake-build-*/ 
+cmake-build-*/
+external/
 
 .vscode/
 .idea/
@@ -8,3 +9,5 @@ cmake-build-*/
 
 qgraf_output.dat
 qgraf_workspace/
+qgraf*.tgz
+qgraf*.f08

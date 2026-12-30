@@ -13,7 +13,7 @@ endif()
 
 include(GoogleTest)
 
-# Основной автоматический тестовый раннер (GoogleTest + CTest)
+# 1. White-box модульные и математические тесты внутренних подсистем (с доступом к dg_internal_headers)
 add_executable(dg_tests
     test_environment_baseline.cpp
     unit/test_core.cpp
@@ -34,14 +34,38 @@ target_compile_definitions(dg_tests PRIVATE
 )
 
 target_link_libraries(dg_tests PRIVATE
-    dg_core
+    DiagramGenerator::diagram_generator
+    dg_internal_headers
     GTest::gtest_main
     dg_compile_options
 )
 
 gtest_discover_tests(dg_tests)
 
-# Вспомогательный ручной стенд-песочница (без повторной компиляции исходников src/)
+# 2. Black-box интеграционный тест публичного C++ API (линкует ТОЛЬКО DiagramGenerator::diagram_generator
+#    БЕЗ dg_internal_headers — доказывает отсутствие утечки внутренних заголовков src/!)
+add_executable(dg_public_api_tests
+    integration/test_public_api.cpp
+)
+
+target_include_directories(dg_public_api_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_compile_definitions(dg_public_api_tests PRIVATE
+    DG_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    DG_DEFAULT_QGRAF_EXECUTABLE="${DG_QGRAF_EXECUTABLE}"
+)
+
+target_link_libraries(dg_public_api_tests PRIVATE
+    DiagramGenerator::diagram_generator
+    GTest::gtest_main
+    dg_compile_options
+)
+
+gtest_discover_tests(dg_public_api_tests)
+
+# 3. Вспомогательный ручной стенд-песочница (также работает строго через публичный API)
 add_executable(dg_sandbox
     test_main.cpp
 )
@@ -52,6 +76,6 @@ target_compile_definitions(dg_sandbox PRIVATE
 )
 
 target_link_libraries(dg_sandbox PRIVATE
-    dg_core
+    DiagramGenerator::diagram_generator
     dg_compile_options
 )

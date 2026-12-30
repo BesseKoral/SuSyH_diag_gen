@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -9,6 +10,7 @@
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -197,5 +199,94 @@ TEST(ApiItem5_1, GenerateFromFileAndStringExposeBothSerializedStringsAndLiveAst)
     EXPECT_TRUE(checked_complex);
     EXPECT_TRUE(checked_momentum);
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+int run_shell_cmd_exit_code(const std::string& cmd) {
+    const int status = std::system(cmd.c_str());
+    if (status == -1 || !WIFEXITED(status)) {
+        return -1;
+    }
+    return WEXITSTATUS(status);
+}
+
+TEST(ApiItem5_3, SetupQgrafScriptEnforcesCompilerLicenseAndOfflineBuild) {
+    ScopedTempDir tmp("dg_api_5_3_script");
+    const std::filesystem::path project_root = std::filesystem::path(DG_TEST_DATA_DIR).parent_path();
+    const std::filesystem::path script = project_root / "scripts" / "setup_qgraf.sh";
+    ASSERT_TRUE(std::filesystem::exists(script));
+
+    // 1. --help завершается с кодом 0
+    EXPECT_EQ(run_shell_cmd_exit_code("\"" + script.string() + "\" --help >/dev/null 2>&1"), 0);
+
+    // 2. Ранняя проверка отсутствующего gfortran ДО сети (код != 0)
+    EXPECT_NE(
+        run_shell_cmd_exit_code(
+            "\"" + script.string() + "\" --accept-qgraf-license --compiler /nonexistent/gfortran_missing >/dev/null 2>&1"
+        ),
+        0
+    );
+
+    // Создаем мок-компилятор Fortran и фиктивный исходник qgraf-3.6.10.f08
+    const auto dummy_src = tmp.path() / "qgraf-3.6.10.f08";
+    {
+        std::ofstream out(dummy_src);
+        out << "! dummy f08 placeholder for offline script test\n";
+    }
+
+    const auto mock_fc_ok = write_mock_script(
+        tmp.path(),
+        "mock_gfortran.sh",
+        "OUT=''\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = \"-o\" ]; then OUT=\"$2\"; shift 2; else shift; fi\n"
+        "done\n"
+        "printf '#!/bin/sh\\necho qgraf-3.6.11\\n' > \"$OUT\"\n"
+        "chmod +x \"$OUT\""
+    );
+
+    // 3. Неинтерактивный запуск (< /dev/null) без --accept-qgraf-license отклоняется
+    EXPECT_NE(
+        run_shell_cmd_exit_code(
+            "\"" + script.string() + "\" --compiler \"" + mock_fc_ok.string() +
+            "\" --from-source \"" + dummy_src.string() + "\" < /dev/null >/dev/null 2>&1"
+        ),
+        0
+    );
+
+    // 4. Офлайн-сборка с --accept-qgraf-license и --from-source успешно устанавливает qgraf в prefix
+    const auto install_prefix = tmp.path() / "bin";
+    EXPECT_EQ(
+        run_shell_cmd_exit_code(
+            "\"" + script.string() + "\" --accept-qgraf-license --compiler \"" + mock_fc_ok.string() +
+            "\" --from-source \"" + dummy_src.string() + "\" --prefix \"" + install_prefix.string() +
+            "\" >/dev/null 2>&1"
+        ),
+        0
+    );
+    EXPECT_TRUE(std::filesystem::exists(install_prefix / "qgraf"));
+
+    // 5. Дефектная версия (qgraf-4.0.2) блокируется на этапе пост-сборочной проверки
+    const auto mock_fc_buggy = write_mock_script(
+        tmp.path(),
+        "mock_gfortran_buggy.sh",
+        "OUT=''\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = \"-o\" ]; then OUT=\"$2\"; shift 2; else shift; fi\n"
+        "done\n"
+        "printf '#!/bin/sh\\necho qgraf-4.0.2\\n' > \"$OUT\"\n"
+        "chmod +x \"$OUT\""
+    );
+    const auto bad_prefix = tmp.path() / "bad_bin";
+    EXPECT_NE(
+        run_shell_cmd_exit_code(
+            "\"" + script.string() + "\" --accept-qgraf-license --compiler \"" + mock_fc_buggy.string() +
+            "\" --from-source \"" + dummy_src.string() + "\" --prefix \"" + bad_prefix.string() +
+            "\" >/dev/null 2>&1"
+        ),
+        0
+    );
+    EXPECT_FALSE(std::filesystem::exists(bad_prefix / "qgraf"));
+}
+#endif
 
 } // namespace

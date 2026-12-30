@@ -195,11 +195,11 @@ classDiagram
 - [x] Базовая иерархия AST `Component` и контейнер `Expression` с глубоким копированием
 - [x] Словари `dg::core::dict`
 - [x] Топологическое сравнение и извлечение голых полей сквозь операторы `D`
-- [ ] Исправить `"Jc"` $\to$ `"jc"` (сверив с парсером хост-программы) и порядок канонизации сопряжений (`'|'` перед `'#'`, единая нормализация и дедупликация во всех конструкторах и методах `add_conjugation`)
-- [ ] Добавить хранение положения индекса (`^` vs `_`) в `Field` (например, `std::optional<GeneratorIndex>` или пару `gauge_index_` + `is_gauge_up_`)
-- [ ] Добавить `int power_ = 1` в `ReservedConstant` (и согласовать, нужна ли привязка `point_` для `K2{6}`)
-- [ ] Защитить отсутствующие индексы (`0` / `std::optional`) от сдвига в `shift_indices` (`entities.cpp:359, 487`) и добавить поддержку `spinor_shift` + `get_max_spinor_index()` + `get_max_point()`
-- [ ] Пробросить `shift_indices` и `get_max_gauge_index` во вложенные `Component` внутри `ComplexConstant` (`entities.cpp:740-745`)
-- [ ] Добавить проверку `current != nullptr` в `Expression::clone_without_operators()` и `extract_bare_fields()` (`entities.cpp:88-123`)
-- [ ] Перевести `NumericConstant` на `int64_t` с предварительным сокращением дробей и безопасным `abs()` (`entities.cpp:775, 800`)
-- [ ] Заменить `std::abort()` на `std::invalid_argument` и убрать дубликат `factorize_momentum` (а также решить судьбу неиспользуемых `momentum_factors_` и `SyntaxTraits`)
+- [x] Исправить `"Jc"` $\to$ `"jc"` (сверив с парсером хост-программы) и порядок канонизации сопряжений (`'|'` перед `'#'`, единая нормализация и дедупликация во всех конструкторах и методах `add_conjugation`)
+- [x] Добавить хранение положения индекса (`^` vs `_`) в `Field` (например, `std::optional<GeneratorIndex>` или пару `gauge_index_` + `is_gauge_up_`)
+- [x] Добавить `int power_ = 1` в `ReservedConstant` (и согласовать, нужна ли привязка `point_` для `K2{6}`)
+- [x] Защитить отсутствующие индексы (`0` / `std::optional`) от сдвига в `shift_indices` (`entities.cpp:359, 487`) и добавить поддержку `spinor_shift` + `get_max_spinor_index()` + `get_max_point()`
+- [x] Пробросить `shift_indices` и `get_max_gauge_index` во вложенные `Component` внутри `ComplexConstant` (`entities.cpp:740-745`)
+- [x] Добавить проверку `current != nullptr` в `Expression::clone_without_operators()` и `extract_bare_fields()` (`entities.cpp:88-123`)
+- [x] Перевести `NumericConstant` на `int64_t` с предварительным сокращением дробей и безопасным `abs()` (`entities.cpp:775, 800`)
+- [x] Заменить `std::abort()` на `std::invalid_argument` и убрать дубликат `factorize_momentum` (а также решить судьбу неиспользуемых `momentum_factors_` и `SyntaxTraits`)

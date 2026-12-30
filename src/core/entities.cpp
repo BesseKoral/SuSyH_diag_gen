@@ -4,7 +4,6 @@
 #include <tuple>     // Для удобного сравнения полей
 #include <algorithm> // Для std::find
 #include <cmath>     // Для std::abs
-#include <cstdlib>   // Для std::abor
 
 
 
@@ -44,6 +43,31 @@ namespace {
             }
         }
         return factors;
+    }
+
+    int conjugation_rank(char c) noexcept {
+        if (c == '|') return 0;
+        if (c == '#') return 1;
+        return 2 + static_cast<int>(static_cast<unsigned char>(c));
+    }
+
+    void normalize_conjugations(std::vector<char>& conjs) {
+        std::sort(conjs.begin(), conjs.end(), [](char a, char b) noexcept {
+            return conjugation_rank(a) < conjugation_rank(b);
+        });
+        conjs.erase(std::unique(conjs.begin(), conjs.end()), conjs.end());
+    }
+
+    unsigned int shift_positive_unsigned(unsigned int val, int shift) noexcept {
+        if (val == 0U) return 0U;
+        const int shifted = static_cast<int>(val) + shift;
+        return (shifted > 0) ? static_cast<unsigned int>(shifted) : 0U;
+    }
+
+    int shift_positive_int(int val, int shift) noexcept {
+        if (val <= 0) return val;
+        const int shifted = val + shift;
+        return (shifted > 0) ? shifted : 0;
     }
 }
 
@@ -87,34 +111,35 @@ bool Expression::has_type(ComponentType type) const noexcept {
 
 Expression Expression::clone_without_operators() const {
     Expression result;
-    for (const auto& comp : components_){
-
+    for (const auto& comp : components_) {
         const Component* current = comp.get();
 
-        while(current->get_type() == ComponentType::Operator){
+        while (current != nullptr && current->get_type() == ComponentType::Operator) {
             const auto* op = static_cast<const Operator*>(current);
             current = op->get_argument();
         }
 
+        if (current == nullptr) {
+            throw std::logic_error("Expression::clone_without_operators: Operator has null argument");
+        }
         result.add_component(current->clone());
     }
     return result;
 }
 
 
-Expression Expression::extract_bare_fields() const{
+Expression Expression::extract_bare_fields() const {
     Expression result;
 
-    for(const auto& comp: components_){
-
+    for (const auto& comp : components_) {
         const Component* current = comp.get();
 
-        while(current->get_type() == ComponentType::Operator){
+        while (current != nullptr && current->get_type() == ComponentType::Operator) {
             const auto* op = static_cast<const Operator*>(current);
             current = op->get_argument();
         }
 
-        if(current->get_type() == ComponentType::Field){
+        if (current != nullptr && current->get_type() == ComponentType::Field) {
             result.add_component(current->clone());
         }
     }
@@ -145,13 +170,48 @@ void Expression::get_components_of_type(ComponentType type, std::vector<const Co
 
 bool Expression::is_structurally_equal(const Expression& other) const {
     if (components_.size() != other.components_.size()) return false;
-    
-    // Независимое от порядка сравнение
-    std::vector<bool> matched(other.components_.size(), false);
-    for (const auto& comp1 : components_) {
+
+    std::vector<const Component*> odd_this;
+    std::vector<const Component*> even_this;
+    odd_this.reserve(components_.size());
+    even_this.reserve(components_.size());
+    for (const auto& comp : components_) {
+        if (comp->is_grassmann_odd()) {
+            odd_this.push_back(comp.get());
+        } else {
+            even_this.push_back(comp.get());
+        }
+    }
+
+    std::vector<const Component*> odd_other;
+    std::vector<const Component*> even_other;
+    odd_other.reserve(other.components_.size());
+    even_other.reserve(other.components_.size());
+    for (const auto& comp : other.components_) {
+        if (comp->is_grassmann_odd()) {
+            odd_other.push_back(comp.get());
+        } else {
+            even_other.push_back(comp.get());
+        }
+    }
+
+    if (odd_this.size() != odd_other.size() || even_this.size() != even_other.size()) {
+        return false;
+    }
+
+    // 1. Антикоммутирующие (грассманово-нечетные) компоненты обязаны совпадать строго по порядку
+    for (size_t i = 0; i < odd_this.size(); ++i) {
+        if (!odd_this[i]->is_structurally_equal(*odd_other[i])) {
+            return false;
+        }
+    }
+
+    // 2. Коммутирующие (грассманово-четные) компоненты сопоставляются как мультимножество
+    std::vector<bool> matched(even_other.size(), false);
+    for (const auto* comp1 : even_this) {
         bool found = false;
-        for (size_t i = 0; i < other.components_.size(); ++i) {
-            if (!matched[i] && comp1->is_structurally_equal(*other.components_[i])) {
+        for (size_t i = 0; i < even_other.size(); ++i) {
+            if (!matched[i] && comp1->is_structurally_equal(*even_other[i])) {
                 matched[i] = true;
                 found = true;
                 break;
@@ -193,10 +253,18 @@ bool Expression::is_topologically_equal(const Expression& other) const {
     return true;
 }
 
-void Expression::shift_indices(int point_shift, int gauge_shift) noexcept {
+void Expression::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
     for (auto& comp : components_) {
-        comp->shift_indices(point_shift, gauge_shift);
+        comp->shift_indices(point_shift, gauge_shift, spinor_shift);
     }
+}
+
+int Expression::get_max_point() const noexcept {
+    int max_pt = 0;
+    for (const auto& comp : components_) {
+        max_pt = std::max(max_pt, comp->get_max_point());
+    }
+    return max_pt;
 }
 
 int Expression::get_max_gauge_index() const noexcept {
@@ -205,6 +273,14 @@ int Expression::get_max_gauge_index() const noexcept {
         max_idx = std::max(max_idx, comp->get_max_gauge_index());
     }
     return max_idx;
+}
+
+int Expression::get_max_spinor_index() const noexcept {
+    int max_sp = 0;
+    for (const auto& comp : components_) {
+        max_sp = std::max(max_sp, comp->get_max_spinor_index());
+    }
+    return max_sp;
 }
 
 std::vector<Field*> Expression::get_all_fields_mut() noexcept {
@@ -228,36 +304,29 @@ std::vector<Field*> Expression::get_all_fields_mut() noexcept {
 // ============================================================================
 
 Field::Field(std::string letter, int number, std::vector<char> conjugations, 
-             int point, int gauge_index, int momentum_val, std::optional<int> qgraf_id)
+             int point, int gauge_index, int momentum_val, std::optional<int> qgraf_id,
+             bool is_gauge_up)
     : letter_(std::move(letter)), 
       number_(number), 
       conjugations_(std::move(conjugations)),
       momentum_val_(momentum_val),
       qgraf_id_(qgraf_id) 
 {
+    if (number_ < 0) {
+        throw std::invalid_argument("Field::Field: number cannot be negative");
+    }
     if (point < 0 || gauge_index < 0) {
-        std::abort(); 
+        throw std::invalid_argument("Field::Field: point and gauge_index cannot be negative");
     }
     point_ = static_cast<unsigned int>(point);
     gauge_index_ = static_cast<unsigned int>(gauge_index);
+    is_gauge_up_ = (gauge_index_ == 0U) ? true : is_gauge_up;
 
     is_grassmann_odd_ = dict::ParticleTraits::is_grassmann_odd(letter_);
     is_source_ = dict::ParticleTraits::is_source(letter_);
 
-    std::sort(conjugations_.begin(), conjugations_.end());
-
-    int temp = std::abs(momentum_val_);
-    if (temp > 1) {
-        for (int i = 2; i * i <= temp; ++i) {
-            while (temp % i == 0) {
-                momentum_factors_.push_back(i);
-                temp /= i;
-            }
-        }
-        if (temp > 1) {
-            momentum_factors_.push_back(temp);
-        }
-    }
+    normalize_conjugations(conjugations_);
+    momentum_factors_ = factorize_momentum(momentum_val_);
 }
 
 ComponentType Field::get_type() const noexcept { 
@@ -293,9 +362,8 @@ const std::vector<char>& Field::get_conjugations() const noexcept {
 }
 
 void Field::add_conjugation(char type) {
-    if (!has_conjugation(type)) {
-        conjugations_.push_back(type);
-    }
+    conjugations_.push_back(type);
+    normalize_conjugations(conjugations_);
 }
 
 void Field::remove_conjugation(char type) noexcept {
@@ -337,12 +405,13 @@ bool Field::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Field) return false;
     const auto& o = static_cast<const Field&>(other);
     
-    // Сравниваем обновленные поля
+    // Сравниваем обновленные поля (включая положение калибровочного индекса ^ vs _)
     return letter_ == o.letter_ && 
            number_ == o.number_ &&
            conjugations_ == o.conjugations_ && 
            point_ == o.point_ &&
            gauge_index_ == o.gauge_index_ && 
+           is_gauge_up_ == o.is_gauge_up_ &&
            momentum_val_ == o.momentum_val_ && 
            is_source_ == o.is_source_ && 
            qgraf_id_ == o.qgraf_id_ &&
@@ -352,13 +421,18 @@ bool Field::is_structurally_equal(const Component& other) const {
 bool Field::is_topologically_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Field) return false;
     const auto& o = static_cast<const Field&>(other);
-    // Для топологии важны ТОЛЬКО буква и сопряжения. Индексы, точки и импульсы игнорируем!
-    return letter_ == o.letter_ && conjugations_ == o.conjugations_;
+    // Для топологии важны буква, номер поля и сопряжения. Индексы, точки и импульсы игнорируем!
+    return letter_ == o.letter_ && number_ == o.number_ && conjugations_ == o.conjugations_;
 }
 
-void Field::shift_indices(int point_shift, int gauge_shift) noexcept {
-    point_ += static_cast<unsigned int>(point_shift);
-    gauge_index_ += static_cast<unsigned int>(gauge_shift);
+void Field::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    (void)spinor_shift;
+    point_ = shift_positive_unsigned(point_, point_shift);
+    gauge_index_ = shift_positive_unsigned(gauge_index_, gauge_shift);
+}
+
+int Field::get_max_point() const noexcept {
+    return static_cast<int>(point_);
 }
 
 int Field::get_max_gauge_index() const noexcept {
@@ -382,11 +456,16 @@ Operator::Operator(std::string letter, std::vector<char> conjugations, int point
       spinor_index_down_(spinor_index_down), spinor_index_up_(spinor_index_up),
       argument_(std::move(argument)) 
 {
-    // Защита от некорректных точек (как в Field)
+    // Защита от некорректных точек и отрицательных спинорных индексов
     if (point < 0) {
-        std::abort(); 
+        throw std::invalid_argument("Operator::Operator: point cannot be negative");
+    }
+    if ((spinor_index_down_.has_value() && *spinor_index_down_ < 0) ||
+        (spinor_index_up_.has_value() && *spinor_index_up_ < 0)) {
+        throw std::invalid_argument("Operator::Operator: spinor index cannot be negative");
     }
     point_ = static_cast<unsigned int>(point);
+    normalize_conjugations(conjugations_);
 }
 
 Operator::Operator(const Operator& other)
@@ -444,7 +523,8 @@ bool Operator::has_conjugation(char type) const noexcept {
 const std::vector<char>& Operator::get_conjugations() const noexcept { return conjugations_; }
 
 void Operator::add_conjugation(char type) {
-    if (!has_conjugation(type)) conjugations_.push_back(type);
+    conjugations_.push_back(type);
+    normalize_conjugations(conjugations_);
 }
 
 void Operator::remove_conjugation(char type) noexcept {
@@ -484,15 +564,37 @@ bool Operator::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_ && conjugations_ == o.conjugations_ && args_equal;
 }
 
-void Operator::shift_indices(int point_shift, int gauge_shift) noexcept {
-    point_ += static_cast<unsigned int>(point_shift);
-    if (argument_) {
-        argument_->shift_indices(point_shift, gauge_shift);
+void Operator::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    point_ = shift_positive_unsigned(point_, point_shift);
+    if (spinor_index_down_.has_value() && *spinor_index_down_ > 0) {
+        *spinor_index_down_ = shift_positive_int(*spinor_index_down_, spinor_shift);
     }
+    if (spinor_index_up_.has_value() && *spinor_index_up_ > 0) {
+        *spinor_index_up_ = shift_positive_int(*spinor_index_up_, spinor_shift);
+    }
+    if (argument_) {
+        argument_->shift_indices(point_shift, gauge_shift, spinor_shift);
+    }
+}
+
+int Operator::get_max_point() const noexcept {
+    const int arg_max = argument_ ? argument_->get_max_point() : 0;
+    return std::max(static_cast<int>(point_), arg_max);
 }
 
 int Operator::get_max_gauge_index() const noexcept {
     return argument_ ? argument_->get_max_gauge_index() : 0;
+}
+
+int Operator::get_max_spinor_index() const noexcept {
+    int max_sp = argument_ ? argument_->get_max_spinor_index() : 0;
+    if (spinor_index_down_.has_value()) {
+        max_sp = std::max(max_sp, *spinor_index_down_);
+    }
+    if (spinor_index_up_.has_value()) {
+        max_sp = std::max(max_sp, *spinor_index_up_);
+    }
+    return max_sp;
 }
 
 // ============================================================================
@@ -519,7 +621,7 @@ bool Constant::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const Constant&>(other);
     return letter_ == o.letter_;
 }
-void Constant::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+void Constant::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 
 int Constant::get_max_gauge_index() const noexcept {
     return 0;
@@ -529,7 +631,29 @@ int Constant::get_max_gauge_index() const noexcept {
 // 4. GENERATOR
 // ============================================================================
 Generator::Generator(char letter, std::vector<char> conjugations, std::vector<GeneratorIndex> indices)
-    : letter_(letter), conjugations_(std::move(conjugations)), indices_(std::move(indices)) {}
+    : letter_(letter), conjugations_(std::move(conjugations)), indices_(std::move(indices)) {
+    normalize_conjugations(conjugations_);
+}
+
+bool Generator::has_conjugation(char type) const noexcept {
+    return std::find(conjugations_.begin(), conjugations_.end(), type) != conjugations_.end();
+}
+
+void Generator::add_conjugation(char type) {
+    conjugations_.push_back(type);
+    normalize_conjugations(conjugations_);
+}
+
+void Generator::remove_conjugation(char type) noexcept {
+    auto it = std::find(conjugations_.begin(), conjugations_.end(), type);
+    if (it != conjugations_.end()) {
+        conjugations_.erase(it);
+    }
+}
+
+void Generator::clear_conjugations() noexcept {
+    conjugations_.clear();
+}
 
 ComponentType Generator::get_type() const noexcept { return ComponentType::Generator; }
 
@@ -553,10 +677,11 @@ bool Generator::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_ && conjugations_ == o.conjugations_;
 }
 
-void Generator::shift_indices(int point_shift, int gauge_shift) noexcept {
-    (void)point_shift; // Генераторы не имеют точек
+void Generator::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    (void)point_shift;
+    (void)spinor_shift;
     for (auto& idx : indices_) {
-        idx.value += gauge_shift;
+        idx.value = shift_positive_int(idx.value, gauge_shift);
     }
 }
 
@@ -571,10 +696,15 @@ int Generator::get_max_gauge_index() const noexcept {
 // ============================================================================
 // 5. RESERVED CONSTANT
 // ============================================================================
-ReservedConstant::ReservedConstant(char letter, int number, int momentum_val)
-    : letter_(letter), momentum_val_(momentum_val), momentum_factors_(factorize_momentum(momentum_val)) 
+ReservedConstant::ReservedConstant(char letter, int number, int momentum_val, int power)
+    : letter_(letter),
+      momentum_val_(momentum_val),
+      momentum_factors_(factorize_momentum(momentum_val)),
+      power_(power)
 {
-    if (number < 0) std::abort();
+    if (number < 0) {
+        throw std::invalid_argument("ReservedConstant::ReservedConstant: number cannot be negative");
+    }
     number_ = static_cast<unsigned int>(number);
 }
 
@@ -592,7 +722,10 @@ const std::vector<int>& ReservedConstant::get_momentum_factors() const noexcept 
 bool ReservedConstant::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::ReservedConstant) return false;
     const auto& o = static_cast<const ReservedConstant&>(other);
-    return letter_ == o.letter_ && number_ == o.number_ && momentum_val_ == o.momentum_val_;
+    return letter_ == o.letter_ &&
+           number_ == o.number_ &&
+           momentum_val_ == o.momentum_val_ &&
+           power_ == o.power_;
 }
 
 bool ReservedConstant::is_topologically_equal(const Component& other) const {
@@ -600,7 +733,7 @@ bool ReservedConstant::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const ReservedConstant&>(other);
     return letter_ == o.letter_;
 }
-void ReservedConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+void ReservedConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 
 int ReservedConstant::get_max_gauge_index() const noexcept {
     return 0;
@@ -637,7 +770,7 @@ bool Momentum::is_topologically_equal(const Component& other) const {
     const auto& o = static_cast<const Momentum&>(other);
     return letter_ == o.letter_;
 }
-void Momentum::shift_indices(int /*point_shift*/, int /*gauge_shift*/) noexcept { }
+void Momentum::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 
 int Momentum::get_max_gauge_index() const noexcept {
     return 0;
@@ -649,7 +782,9 @@ int Momentum::get_max_gauge_index() const noexcept {
 DeltaFunction::DeltaFunction(char letter, int momentum_val, int point1, int point2)
     : letter_(letter), momentum_val_(momentum_val), momentum_factors_(factorize_momentum(momentum_val)) 
 {
-    if (point1 < 0 || point2 < 0) std::abort();
+    if (point1 < 0 || point2 < 0) {
+        throw std::invalid_argument("DeltaFunction::DeltaFunction: point indices cannot be negative");
+    }
     point1_ = static_cast<unsigned int>(point1);
     point2_ = static_cast<unsigned int>(point2);
 }
@@ -681,10 +816,13 @@ bool DeltaFunction::is_topologically_equal(const Component& other) const {
     return letter_ == o.letter_;
 }
 
-void DeltaFunction::shift_indices(int point_shift, int ) noexcept {
-    // У дельта-функций нет калибровочных индексов
-    point1_ += static_cast<unsigned int>(point_shift);
-    point2_ += static_cast<unsigned int>(point_shift);
+void DeltaFunction::shift_indices(int point_shift, int /*gauge_shift*/, int /*spinor_shift*/) noexcept {
+    point1_ = shift_positive_unsigned(point1_, point_shift);
+    point2_ = shift_positive_unsigned(point2_, point_shift);
+}
+
+int DeltaFunction::get_max_point() const noexcept {
+    return static_cast<int>(std::max(point1_, point2_));
 }
 
 int DeltaFunction::get_max_gauge_index() const noexcept {
@@ -737,27 +875,90 @@ bool ComplexConstant::is_structurally_equal(const Component& other) const {
 bool ComplexConstant::is_topologically_equal(const Component& other) const {
     return is_structurally_equal(other);
 }
-void ComplexConstant::shift_indices(int , int ) noexcept {
-    // Ничего не делаем
+void ComplexConstant::shift_indices(int point_shift, int gauge_shift, int spinor_shift) noexcept {
+    for (auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            tok.component->shift_indices(point_shift, gauge_shift, spinor_shift);
+        }
+    }
+    if (denominator_.has_value()) {
+        for (auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                tok.component->shift_indices(point_shift, gauge_shift, spinor_shift);
+            }
+        }
+    }
 }
+
+int ComplexConstant::get_max_point() const noexcept {
+    int max_pt = 0;
+    for (const auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            max_pt = std::max(max_pt, tok.component->get_max_point());
+        }
+    }
+    if (denominator_.has_value()) {
+        for (const auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                max_pt = std::max(max_pt, tok.component->get_max_point());
+            }
+        }
+    }
+    return max_pt;
+}
+
 int ComplexConstant::get_max_gauge_index() const noexcept {
-    return 0;
+    int max_idx = 0;
+    for (const auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            max_idx = std::max(max_idx, tok.component->get_max_gauge_index());
+        }
+    }
+    if (denominator_.has_value()) {
+        for (const auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                max_idx = std::max(max_idx, tok.component->get_max_gauge_index());
+            }
+        }
+    }
+    return max_idx;
+}
+
+int ComplexConstant::get_max_spinor_index() const noexcept {
+    int max_sp = 0;
+    for (const auto& tok : numerator_) {
+        if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+            max_sp = std::max(max_sp, tok.component->get_max_spinor_index());
+        }
+    }
+    if (denominator_.has_value()) {
+        for (const auto& tok : *denominator_) {
+            if (tok.type == MathTokenType::Component && tok.component != nullptr) {
+                max_sp = std::max(max_sp, tok.component->get_max_spinor_index());
+            }
+        }
+    }
+    return max_sp;
 }
 
 // ============================================================================
 // 9. NUMERIC CONSTANT
 // ============================================================================
-NumericConstant::NumericConstant(int numerator, int denominator) 
+NumericConstant::NumericConstant(std::int64_t numerator, std::int64_t denominator) 
     : numerator_(numerator), denominator_(denominator) {
-    if (denominator_ == 0) throw std::invalid_argument("Denominator cannot be zero");
-    
-    int g = std::gcd(numerator_, denominator_);
-    numerator_ /= g;
-    denominator_ /= g;
-    
+    if (denominator_ == 0) {
+        throw std::invalid_argument("NumericConstant: denominator cannot be zero");
+    }
+
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
+    }
+
+    const std::int64_t g = std::gcd(numerator_, denominator_);
+    if (g > 0) {
+        numerator_ /= g;
+        denominator_ /= g;
     }
 }
 
@@ -769,17 +970,23 @@ std::unique_ptr<Component> NumericConstant::clone() const {
 
 bool NumericConstant::is_grassmann_odd() const noexcept { return false; }
 
-int NumericConstant::get_numerator() const noexcept { return numerator_; }
-int NumericConstant::get_denominator() const noexcept { return denominator_; }
+std::int64_t NumericConstant::get_numerator() const noexcept { return numerator_; }
+std::int64_t NumericConstant::get_denominator() const noexcept { return denominator_; }
 
 void NumericConstant::multiply_by(const NumericConstant& other) noexcept {
-    numerator_ *= other.numerator_;
-    denominator_ *= other.denominator_;
-    
-    int g = std::gcd(numerator_, denominator_);
-    numerator_ /= g;
-    denominator_ /= g;
-    
+    if (numerator_ == 0 || other.numerator_ == 0) {
+        numerator_ = 0;
+        denominator_ = 1;
+        return;
+    }
+
+    // Предварительное крест-накрест сокращение на НОД до умножения исключает переполнение int64_t
+    const std::int64_t g1 = std::gcd(numerator_, other.denominator_);
+    const std::int64_t g2 = std::gcd(other.numerator_, denominator_);
+
+    numerator_ = (numerator_ / g1) * (other.numerator_ / g2);
+    denominator_ = (denominator_ / g2) * (other.denominator_ / g1);
+
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
@@ -790,24 +997,60 @@ bool NumericConstant::is_topologically_equal(const Component& other) const {
     // Топология констант не отличается от их структуры
     return is_structurally_equal(other); 
 }
-void NumericConstant::shift_indices(int , int ) noexcept {
-    // Ничего не делаем
-}
+void NumericConstant::shift_indices(int /*point_shift*/, int /*gauge_shift*/, int /*spinor_shift*/) noexcept { }
 int NumericConstant::get_max_gauge_index() const noexcept {
     return 0;
 }
 
-void NumericConstant::multiply_by(int multiplier) noexcept {
-    numerator_ *= multiplier;
-    
-    int g = std::gcd(numerator_, denominator_);
-    numerator_ /= g;
+void NumericConstant::multiply_by(std::int64_t multiplier) noexcept {
+    if (numerator_ == 0 || multiplier == 0) {
+        numerator_ = 0;
+        denominator_ = 1;
+        return;
+    }
+    const std::int64_t g = std::gcd(multiplier, denominator_);
+    numerator_ *= (multiplier / g);
     denominator_ /= g;
-    
+}
+
+void NumericConstant::add(const NumericConstant& other) noexcept {
+    if (other.numerator_ == 0) {
+        return;
+    }
+    if (numerator_ == 0) {
+        numerator_ = other.numerator_;
+        denominator_ = other.denominator_;
+        return;
+    }
+
+    const std::int64_t g = std::gcd(denominator_, other.denominator_);
+    const std::int64_t left_scale = other.denominator_ / g;
+    const std::int64_t right_scale = denominator_ / g;
+
+    numerator_ = numerator_ * left_scale + other.numerator_ * right_scale;
+    denominator_ = denominator_ * left_scale;
+
+    if (numerator_ == 0) {
+        denominator_ = 1;
+        return;
+    }
+
+    const std::int64_t g_norm = std::gcd(numerator_, denominator_);
+    numerator_ /= g_norm;
+    denominator_ /= g_norm;
+
     if (denominator_ < 0) {
         numerator_ = -numerator_;
         denominator_ = -denominator_;
     }
+}
+
+NumericConstant NumericConstant::abs() const noexcept {
+    NumericConstant copy = *this;
+    if (copy.numerator_ < 0) {
+        copy.numerator_ = -copy.numerator_;
+    }
+    return copy;
 }
 
 bool NumericConstant::is_structurally_equal(const Component& other) const {

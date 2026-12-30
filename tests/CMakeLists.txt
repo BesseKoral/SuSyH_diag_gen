@@ -16,6 +16,7 @@ include(GoogleTest)
 # Основной автоматический тестовый раннер (GoogleTest + CTest)
 add_executable(dg_tests
     test_environment_baseline.cpp
+    unit/test_core.cpp
 )
 
 target_include_directories(dg_tests PRIVATE

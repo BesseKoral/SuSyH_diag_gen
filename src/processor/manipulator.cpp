@@ -122,26 +122,8 @@ std::vector<MatchedDiagram> Manipulator::process(
                 for (auto& existing_term : unique_terms) {
                     if (are_expressions_isomorphic(existing_term, final_term)) {
                         auto* nc_exist = static_cast<core::NumericConstant*>(existing_term.get_components_mut()[0].get());
-                        auto* nc_new = static_cast<core::NumericConstant*>(final_term.get_components_mut()[0].get());
-                        
-                        long long n1 = nc_exist->get_numerator();
-                        long long d1 = nc_exist->get_denominator();
-                        long long n2 = nc_new->get_numerator();
-                        long long d2 = nc_new->get_denominator();
-                        
-                        long long num = n1 * d2 + n2 * d1;
-                        long long den = d1 * d2;
-                        
-                        if (num != 0) {
-                            long long g = std::gcd(std::abs(num), std::abs(den));
-                            num /= g;
-                            den /= g;
-                            if (den < 0) { num = -num; den = -den; }
-                        } else {
-                            den = 1;
-                        }
-                        
-                        existing_term.get_components_mut()[0] = std::make_unique<core::NumericConstant>(static_cast<int>(num), static_cast<int>(den));
+                        const auto* nc_new = static_cast<const core::NumericConstant*>(final_term.get_components()[0].get());
+                        nc_exist->add(*nc_new);
                         merged = true;
                         break;
                     }
@@ -378,13 +360,13 @@ core::Expression Manipulator::finalize_expression(DiagramBranch& branch) const {
     for (size_t t_idx : branch.theory_indices) {
         counts[t_idx]++;
     }
-    long long denom = 1;
+    std::int64_t denom = 1;
     for (auto const& [idx, count] : counts) {
-        long long fact = 1;
+        std::int64_t fact = 1;
         for (int k = 2; k <= count; ++k) fact *= k;
         denom *= fact;
     }
-    total_num.multiply_by(core::NumericConstant(1, static_cast<int>(denom)));
+    total_num.multiply_by(core::NumericConstant(1, denom));
 
     for (auto& vertex : branch.vertices) {
         for (auto& comp : vertex.get_components_mut()) {

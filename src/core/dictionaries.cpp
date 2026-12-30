@@ -8,11 +8,11 @@ namespace dg::core::dict {
 // ============================================================================
 bool ParticleTraits::is_known(std::string_view letter) noexcept {
     return letter == "F" || letter == "V" || letter == "C" ||
-           letter == "j" || letter == "J" || letter == "Jc";
+           letter == "j" || letter == "J" || letter == "jc";
 }
 
 bool ParticleTraits::is_grassmann_odd(std::string_view letter) {
-    if (letter == "C" || letter == "Jc") return true;
+    if (letter == "C" || letter == "jc") return true;
     if (letter == "F" || letter == "V" || letter == "j" || letter == "J") return false;
     
     // Бросаем исключение с выделением памяти только в случае реальной ошибки
@@ -20,13 +20,13 @@ bool ParticleTraits::is_grassmann_odd(std::string_view letter) {
 }
 
 bool ParticleTraits::is_source(std::string_view letter) noexcept {
-    return letter == "j" || letter == "J" || letter == "Jc";
+    return letter == "j" || letter == "J" || letter == "jc";
 }
 
 std::optional<std::string_view> ParticleTraits::get_source_equivalent(std::string_view letter) noexcept {
     if (letter == "F") return "j";
     if (letter == "V") return "J";
-    if (letter == "C") return "Jc";
+    if (letter == "C") return "jc";
     
     return std::nullopt; // Возвращаем пустоту, если это уже источник или неизвестная буква
 }

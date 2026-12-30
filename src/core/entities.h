@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include <string>
@@ -32,8 +33,10 @@ public:
     [[nodiscard]] virtual bool is_grassmann_odd() const noexcept = 0;
     [[nodiscard]] virtual bool is_structurally_equal(const Component& other) const = 0;
     [[nodiscard]] virtual bool is_topologically_equal(const Component& other) const = 0;
-    virtual void shift_indices(int point_shift, int gauge_shift) noexcept = 0;
+    virtual void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept = 0;
+    [[nodiscard]] virtual int get_max_point() const noexcept { return 0; }
     [[nodiscard]] virtual int get_max_gauge_index() const noexcept = 0;
+    [[nodiscard]] virtual int get_max_spinor_index() const noexcept { return 0; }
 
 protected:
     Component() = default;
@@ -68,8 +71,10 @@ public:
     [[nodiscard]] std::vector<const Component*> get_components_of_type(ComponentType type) const;
     void get_components_of_type(ComponentType type, std::vector<const Component*>& out_components) const;
     [[nodiscard]] bool is_topologically_equal(const Expression& other) const;
-    void shift_indices(int point_shift, int gauge_shift) noexcept;
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept;
+    [[nodiscard]] int get_max_point() const noexcept;
     [[nodiscard]] int get_max_gauge_index() const noexcept;
+    [[nodiscard]] int get_max_spinor_index() const noexcept;
     // Возвращает плоский массив указателей на все поля (включая те, что внутри операторов)
     [[nodiscard]] std::vector<Field*> get_all_fields_mut() noexcept;
 
@@ -86,7 +91,8 @@ public:
                    int point = 0, // Принимаем int для защиты от неявного каста
                    int gauge_index = 0, 
                    int momentum_val = 0,
-                   std::optional<int> qgraf_id = std::nullopt);
+                   std::optional<int> qgraf_id = std::nullopt,
+                   bool is_gauge_up = true);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -115,11 +121,16 @@ public:
     [[nodiscard]] int get_number() const noexcept { return number_; }
     [[nodiscard]] unsigned int get_point() const noexcept { return point_; }
     [[nodiscard]] unsigned int get_gauge_index() const noexcept { return gauge_index_; }
+    [[nodiscard]] bool is_gauge_up() const noexcept { return is_gauge_up_; }
     void set_point(unsigned int p) noexcept { point_ = p; }
-    void set_gauge_index(unsigned int gi) noexcept { gauge_index_ = gi; }
+    void set_gauge_index(unsigned int gi, bool is_up = true) noexcept {
+        gauge_index_ = gi;
+        is_gauge_up_ = (gi == 0U) ? true : is_up;
+    }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_point() const noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
     // В секцию public класса Field:
     void set_momentum_value(int val) noexcept;
 
@@ -130,6 +141,7 @@ private:
     
     unsigned int point_;
     unsigned int gauge_index_;
+    bool is_gauge_up_{true};
     
     int momentum_val_;
     std::vector<int> momentum_factors_;
@@ -179,8 +191,10 @@ public:
     [[nodiscard]] std::optional<int> get_spinor_down() const noexcept { return spinor_index_down_; }
     [[nodiscard]] std::optional<int> get_spinor_up() const noexcept { return spinor_index_up_; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_point() const noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
+    [[nodiscard]] int get_max_spinor_index() const noexcept override;
 
 private:
     std::string letter_;
@@ -204,8 +218,8 @@ public:
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
     [[nodiscard]] int get_power() const noexcept { return power_; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
     char letter_;
@@ -234,14 +248,18 @@ public:
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
+    [[nodiscard]] bool has_conjugation(char type) const noexcept;
     [[nodiscard]] const std::vector<char>& get_conjugations() const noexcept { return conjugations_; }
+    void add_conjugation(char type);
+    void remove_conjugation(char type) noexcept;
+    void clear_conjugations() noexcept;
     
     // Новый геттер
     [[nodiscard]] const std::vector<GeneratorIndex>& get_indices() const noexcept { return indices_; }
     std::vector<GeneratorIndex>& get_indices_mut() noexcept { return indices_; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
     char letter_;
@@ -252,7 +270,7 @@ private:
 // 5. Зарезервированные константы (K)
 class ReservedConstant : public Component {
 public:
-    ReservedConstant(char letter, int number, int momentum_val);
+    explicit ReservedConstant(char letter, int number = 0, int momentum_val = 0, int power = 1);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -264,15 +282,18 @@ public:
 
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
     [[nodiscard]] unsigned int get_number() const noexcept { return number_; }
+    [[nodiscard]] int get_power() const noexcept { return power_; }
+    void set_power(int power) noexcept { power_ = power; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
     char letter_;
     unsigned int number_; // Защита от отрицательных номеров
     int momentum_val_;
     std::vector<int> momentum_factors_;
+    int power_{1};
 };
 
 // 6. Momentums (I)
@@ -291,8 +312,8 @@ public:
 
     [[nodiscard]] char get_letter() const noexcept { return letter_; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
     char letter_;
@@ -318,8 +339,9 @@ public:
     [[nodiscard]] unsigned int get_point1() const noexcept { return point1_; }
     [[nodiscard]] unsigned int get_point2() const noexcept { return point2_; }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_point() const noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
     char letter_;
@@ -384,8 +406,10 @@ public:
     [[nodiscard]] bool has_denominator() const noexcept;
     [[nodiscard]] const std::vector<MathToken>& get_denominator() const; 
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_point() const noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
+    [[nodiscard]] int get_max_spinor_index() const noexcept override;
 
 private:
     std::vector<MathToken> numerator_;
@@ -397,7 +421,7 @@ private:
 // 9. Числовые константы и дроби (например, 1/128, 1/2, -1)
 class NumericConstant : public Component {
 public:
-    explicit NumericConstant(int numerator, int denominator = 1);
+    explicit NumericConstant(std::int64_t numerator, std::int64_t denominator = 1);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -405,17 +429,19 @@ public:
     [[nodiscard]] bool is_structurally_equal(const Component& other) const override;
 
     void multiply_by(const NumericConstant& other) noexcept;
-    void multiply_by(int multiplier) noexcept; 
+    void multiply_by(std::int64_t multiplier) noexcept;
+    void add(const NumericConstant& other) noexcept;
+    [[nodiscard]] NumericConstant abs() const noexcept;
     
-    [[nodiscard]] int get_numerator() const noexcept;
-    [[nodiscard]] int get_denominator() const noexcept;
+    [[nodiscard]] std::int64_t get_numerator() const noexcept;
+    [[nodiscard]] std::int64_t get_denominator() const noexcept;
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
-    void shift_indices(int point_shift, int gauge_shift) noexcept override;
-    [[nodiscard]] int get_max_gauge_index() const noexcept override;    
+    void shift_indices(int point_shift, int gauge_shift, int spinor_shift = 0) noexcept override;
+    [[nodiscard]] int get_max_gauge_index() const noexcept override;
 
 private:
-    int numerator_;
-    int denominator_;
+    std::int64_t numerator_;
+    std::int64_t denominator_;
 };
 
 
@@ -434,6 +460,8 @@ public:
     Expression type;
     std::optional<Expression> filter_s;
     std::optional<Expression> filter_h;
+    std::optional<std::vector<std::string>> raw_filter_s;
+    std::optional<std::vector<std::string>> raw_filter_h;
     std::vector<std::string> options;
     int loops{0};
     int order{0};

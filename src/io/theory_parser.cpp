@@ -95,15 +95,15 @@ std::unique_ptr<dg::core::Component> ExpressionParser::parse_component() {
 }
 
 std::unique_ptr<dg::core::NumericConstant> ExpressionParser::parse_numeric_constant() {
-    int sign = 1;
+    std::int64_t sign = 1;
     if (match(TokenType::Minus)) sign = -1;
     else if (match(TokenType::Plus)) sign = 1;
 
-    int numerator = sign * std::stoi(std::string(expect(TokenType::Number).value));
-    int denominator = 1;
+    std::int64_t numerator = sign * std::stoll(std::string(expect(TokenType::Number).value));
+    std::int64_t denominator = 1;
 
     if (match(TokenType::Slash)) {
-        denominator = std::stoi(std::string(expect(TokenType::Number).value));
+        denominator = std::stoll(std::string(expect(TokenType::Number).value));
     }
 
     return std::make_unique<dg::core::NumericConstant>(numerator, denominator);
@@ -155,10 +155,15 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
         point = std::stoi(std::string(expect(TokenType::Number).value));
     }
     
-    // 3. Калибровочный индекс (может быть ^ или вторым _)
+    // 3. Калибровочный индекс (может быть верхним ^ или нижним вторым _)
     int gauge_idx = 0;
-    if (match(TokenType::Caret) || match(TokenType::Underscore)) {
+    bool is_gauge_up = true;
+    if (match(TokenType::Caret)) {
         gauge_idx = std::stoi(std::string(expect(TokenType::Number).value));
+        is_gauge_up = true;
+    } else if (match(TokenType::Underscore)) {
+        gauge_idx = std::stoi(std::string(expect(TokenType::Number).value));
+        is_gauge_up = false;
     }
     
     // 4. Импульс
@@ -168,7 +173,9 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
     }
     
     // Номер (number) нам больше не нужен, передаем 0
-    return std::make_unique<dg::core::Field>(letter, 0, conjs, point, gauge_idx, momentum);
+    return std::make_unique<dg::core::Field>(
+        letter, 0, conjs, point, gauge_idx, momentum, std::nullopt, is_gauge_up
+    );
 }
 
 std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token& id_token) {
@@ -248,10 +255,12 @@ std::unique_ptr<dg::core::ReservedConstant> ExpressionParser::parse_reserved_con
         number = std::stoi(std::string(lexer_.get_next_token().value));
     }
     
-    // Игнорируем степень, если она есть (например K2^-1)
+    int power = 1;
     if (match(TokenType::Caret)) {
-        if (match(TokenType::Minus) || match(TokenType::Plus)) {}
-        expect(TokenType::Number);
+        int psign = 1;
+        if (match(TokenType::Minus)) psign = -1;
+        else if (match(TokenType::Plus)) psign = 1;
+        power = psign * std::stoi(std::string(expect(TokenType::Number).value));
     }
     
     int momentum = 0;
@@ -259,7 +268,7 @@ std::unique_ptr<dg::core::ReservedConstant> ExpressionParser::parse_reserved_con
         momentum = parse_momentum_block();
     }
     
-    return std::make_unique<dg::core::ReservedConstant>(letter, number, momentum);
+    return std::make_unique<dg::core::ReservedConstant>(letter, number, momentum, power);
 }
 
 std::unique_ptr<dg::core::Momentum> ExpressionParser::parse_momentum(const Token& id_token) {

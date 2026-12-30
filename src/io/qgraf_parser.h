@@ -31,8 +31,9 @@ class QgrafParser {
 public:
     /**
      * @param qgraf_output Содержимое файла output.txt, возвращаемое QgrafRunner
+     * @param require_end_marker Требовать ли наличие маркера завершения эпилога (# QGRAF_END / # end)
      */
-    explicit QgrafParser(std::string_view qgraf_output);
+    explicit QgrafParser(std::string_view qgraf_output, bool require_end_marker = true);
 
     /**
      * @brief Выполняет полный разбор текста.
@@ -42,6 +43,7 @@ public:
 
 private:
     std::string_view input_;
+    bool require_end_marker_{true};
 
     /**
      * @brief Разбор строки вида *vx(F_conj(2), V(1), F(-1))
@@ -51,13 +53,13 @@ private:
 
     /**
      * @brief Восстановление физических свойств поля из строки Qgraf.
-     * * Метод выполняет операцию, обратную QgrafRunner::get_qgraf_field_name.
-     * Например, строка "F_conj_bar" будет преобразована в букву "F" 
-     * и список сопряжений {'#', '|'}.
+     * Поддерживает как компактные суффиксы (_b, _c), так и полные (_bar, _conj),
+     * а также опциональный номер поля (например, "F1_c").
      */
     void decode_qgraf_name(std::string_view qgraf_name, 
-                          std::string& out_letter, 
-                          std::vector<char>& out_conjs) const;
+                           std::string& out_letter,
+                           int& out_number,
+                           std::vector<char>& out_conjs) const;
 
     /**
      * @brief Преобразование строки симметрийного множителя в NumericConstant.

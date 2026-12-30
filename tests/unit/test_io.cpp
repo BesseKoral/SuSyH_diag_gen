@@ -4,6 +4,7 @@
 #include <string>
 
 #include "io/lexer.h"
+#include "io/qgraf_parser.h"
 #include "io/theory_parser.h"
 
 namespace {
@@ -178,6 +179,81 @@ TEST(IoItem2_2, TheoryParserPreservesRawHostFilterAndRejectsMalformedSections) {
         "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
         "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n";
     EXPECT_THROW(static_cast<void>(TheoryParser(missing_vertexes).parse()), std::runtime_error);
+}
+
+// ============================================================================
+// Пункт 2.3: Усиление QgrafParser (многострочный *vx, суффиксы _b/_c и маркер эпилога)
+// ============================================================================
+
+TEST(IoItem2_3, QgrafParserHandlesMultilineVerticesAndCompactConjugationSuffixes) {
+    using dg::io::QgrafParser;
+
+    const std::string qgraf_out =
+        "*--#[ d1:\n"
+        "1/48\n"
+        "*vx(F_c(-1), F(-3),\n"
+        "    C_b_c(1), C(1),\n"
+        "    C_c(2), C_b(2),\n"
+        "    V(3), V(3))\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n";
+
+    const auto diags = QgrafParser(qgraf_out).parse();
+    ASSERT_EQ(diags.size(), 1U);
+    EXPECT_EQ(diags[0].name, "d1");
+    EXPECT_EQ(diags[0].symmetry_factor.get_numerator(), 1);
+    EXPECT_EQ(diags[0].symmetry_factor.get_denominator(), 48);
+    ASSERT_EQ(diags[0].vertices.size(), 1U);
+    ASSERT_EQ(diags[0].vertices[0].get_components().size(), 8U);
+
+    const auto* c_bc = static_cast<const dg::core::Field*>(diags[0].vertices[0].get_components()[2].get());
+    EXPECT_EQ(c_bc->get_letter(), "C");
+    EXPECT_EQ((c_bc->get_conjugations()), (std::vector<char>{'|', '#'}));
+    ASSERT_TRUE(c_bc->get_qgraf_id().has_value());
+    EXPECT_EQ(*c_bc->get_qgraf_id(), 1);
+
+    // Валидный результат с 0 диаграмм (например, процесс запрещен), но с маркером эпилога # QGRAF_END
+    const auto empty_valid = QgrafParser("# QGRAF_END\n").parse();
+    EXPECT_TRUE(empty_valid.empty());
+}
+
+TEST(IoItem2_3, QgrafParserRejectsTruncatedOutputWithoutEpilogueAndUnknownSuffixes) {
+    using dg::io::QgrafParser;
+
+    // 1. Обрезанный или пустой файл без # QGRAF_END / # end (имитация падения QGRAF через Fortran stop с exit 0)
+    EXPECT_THROW(static_cast<void>(QgrafParser("").parse()), std::runtime_error);
+    const std::string missing_epilogue =
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(F_c(-1), V(1), F(2))\n"
+        "*--#] d1:\n";
+    EXPECT_THROW(static_cast<void>(QgrafParser(missing_epilogue).parse()), std::runtime_error);
+
+    // 2. Незакрытый блок диаграммы *--#[ без *--#]
+    const std::string unclosed_block =
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(F_c(-1), V(1), F(2))\n"
+        "# QGRAF_END\n";
+    EXPECT_THROW(static_cast<void>(QgrafParser(unclosed_block).parse()), std::runtime_error);
+
+    // 3. Незакрытая скобка в *vx(...) перед концом блока
+    const std::string unclosed_vx =
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(F_c(-1), V(1)\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n";
+    EXPECT_THROW(static_cast<void>(QgrafParser(unclosed_vx).parse()), std::runtime_error);
+
+    // 4. Неизвестный суффикс после '_'
+    const std::string unknown_suffix =
+        "*--#[ d1:\n"
+        "1\n"
+        "*vx(F_weird(-1), V(1), F(2))\n"
+        "*--#] d1:\n"
+        "# QGRAF_END\n";
+    EXPECT_THROW(static_cast<void>(QgrafParser(unknown_suffix).parse()), std::runtime_error);
 }
 
 } // namespace

@@ -1,5 +1,8 @@
 # SuSyH DiagramGenerator (`dg`)
 
+[![Docs Wiki (Quartz 4)](https://img.shields.io/badge/Docs_Wiki_(Quartz_4)-bessekoral.github.io%2FSuSyH__diag__gen-284b63?style=flat-square)](https://bessekoral.github.io/SuSyH_diag_gen/)
+[![Docs in Repo](https://img.shields.io/badge/GitHub_&_Obsidian_Docs-docs%2F-52796f?style=flat-square)](docs/README.md)
+
 **C++17 библиотека аналитической генерации суперграфов ($\mathcal{N}=1$ SUSY диаграмм Фейнмана в суперпространстве) на базе топологического ядра QGRAF.**
 
 **`DiagramGenerator`** (`dg`) адаптирует топологический генератор диаграмм Фейнмана **QGRAF** к задачам символьных вычислений в суперсимметричных калибровочных и киральных теориях поля ($\mathcal{N}=1$ SYM, SQCD, SQED, модели Весса–Зумино, многоароматные юкавские теории и $\mathcal{N}=2$ гипермультиплеты в терминах $\mathcal{N}=1$ суперполей).
@@ -54,7 +57,7 @@ src/                         Приватные внутренние движк�
   ├── processor/             Аналитическое ядро Manipulator
   └── api/                   Реализация публичного фасада DiagramGenerator
 scripts/setup_qgraf.sh       Пользовательский скрипт локальной сборки внешнего QGRAF
-docs/                        Архитектурная и математическая документация (11 файлов, формат Obsidian Wiki)
+docs/                        Архитектурная и математическая документация (GitHub + Obsidian + Quartz 4 Wiki)
 tests/                       Набор из 85 модульных, black-box API и физических интеграционных тестов
 ```
 
@@ -153,11 +156,15 @@ ctest --test-dir build/gcc-asan --output-on-failure
 
 ---
 
-## Документация проекта (`docs/`)
+## Документация проекта (`docs/` и интерактивная Wiki)
 
-Подробная архитектурная, физическая и эксплуатационная документация организована в папке `docs/` в формате параллельной базы знаний (Obsidian Wiki):
+Архитектурная, физическая и эксплуатационная документация доступна в трёх синхронных режимах:
+1. **Интерактивная веб-вики (Quartz 4 на GitHub Pages)**: **[bessekoral.github.io/SuSyH_diag_gen](https://bessekoral.github.io/SuSyH_diag_gen/)** — интерактивный граф связей, всплывающие превью статей при наведении, обратные ссылки (*Backlinks*), полнотекстовый поиск, тёмная/светлая тема, формулы $\text{KaTeX}$ и масштабируемые диаграммы `mermaid`.
+2. **Прямо в репозитории на GitHub**: стартовая карта навигации открывается автоматически при переходе в папку **[`docs/`](docs/README.md)**, все цепочки ссылок между главами кликабельны.
+3. **Локально в Obsidian**: папка `docs/` открывается как *Obsidian Vault* с сохранением графа связей и обратных ссылок.
 
-- [Общая архитектура (карта документации)](docs/%D0%9E%D0%B1%D1%89%D0%B0%D1%8F%20%D0%B0%D1%80%D1%85%D0%B8%D1%82%D0%B5%D0%BA%D1%82%D1%83%D1%80%D0%B0.md)
+Разделы базы знаний:
+- [Карта и путеводитель по документации (`docs/README.md`)](docs/README.md) · [Общая архитектура (MOC)](docs/%D0%9E%D0%B1%D1%89%D0%B0%D1%8F%20%D0%B0%D1%80%D1%85%D0%B8%D1%82%D0%B5%D0%BA%D1%82%D1%83%D1%80%D0%B0.md)
 - [01. Формат данных и синтаксис (`FOCGMD`)](docs/01_%D0%A4%D0%BE%D1%80%D0%BC%D0%B0%D1%82_%D0%B4%D0%B0%D0%BD%D0%BD%D1%8B%D1%85_%D0%B8_%D1%81%D0%B8%D0%BD%D1%82%D0%B0%D0%BA%D1%81%D0%B8%D1%81.md)
 - [02. Математика и алгоритм генерации суперграфов](docs/02_%D0%9C%D0%B0%D1%82%D0%B5%D0%BC%D0%B0%D1%82%D0%B8%D0%BA%D0%B0_%D0%B8_%D0%B0%D0%BB%D0%B3%D0%BE%D1%80%D0%B8%D1%82%D0%BC_%D1%81%D1%83%D0%BF%D0%B5%D1%80%D0%B3%D1%80%D0%B0%D1%84%D0%BE%D0%B2.md)
 - [03. Модуль `Core`](docs/03_%D0%9C%D0%BE%D0%B4%D1%83%D0%BB%D1%8C_Core.md) · [04. Модуль `IO`](docs/04_%D0%9C%D0%BE%D0%B4%D1%83%D0%BB%D1%8C_IO.md) · [05. Модуль `Adapter` (QGRAF)](docs/05_%D0%9C%D0%BE%D0%B4%D1%83%D0%BB%D1%8C_Adapter_Qgraf.md) · [06. Модуль `Processor`](docs/06_%D0%9C%D0%BE%D0%B4%D1%83%D0%BB%D1%8C_Processor.md) · [07. Модуль `API` и сборка](docs/07_%D0%9C%D0%BE%D0%B4%D1%83%D0%BB%D1%8C_API_%D0%B8_%D0%A1%D0%B1%D0%BE%D1%80%D0%BA%D0%B0.md)

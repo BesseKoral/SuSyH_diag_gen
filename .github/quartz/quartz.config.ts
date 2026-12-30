@@ -9,19 +9,60 @@ import { toString } from "mdast-util-to-string"
  * Адаптер документации SuSyH DiagramGenerator (docs/) для Quartz 4:
  * 1. Отображает стартовый docs/README.md (GitHub landing page) в корневую страницу сайта index (/),
  *    сохраняя редирект /README -> / и реальную git-историю коммитов из папки docs/.
- * 2. Извлекает чистое человекочитаемое название статьи из первого заголовка `# H1`
- *    в frontmatter.title (для проводника, графа связей, поиска и обратных ссылок)
+ * 2. Поддерживает двухстрочные GFM-совместимые callout-блоки (`> [!TIP]\n> **Заголовок**`),
+ *    сливая заголовок обратно в шапку callout для чистого рендеринга в Quartz 4.
+ * 3. Извлекает чистое человекочитаемое название статьи из первого заголовка `# H1`
+ *    в frontmatter.title (корректно пропуская возможный узел YAML frontmatter)
  *    и убирает дублирующий первый H1 из тела статьи (его рендерит ArticleTitle).
  */
 const DocsAdapter: QuartzTransformerPlugin = () => ({
   name: "SuSyHDocsAdapter",
   textTransform(_ctx, src) {
-    return src.replace(/\]\(README\.md(#[^)]*)?\)/g, "](index.md$1)")
+    const lines = src.split("\n")
+    const out: string[] = []
+    let inFence = false
+    let fenceChar = ""
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      const trimmed = line.trimStart()
+      const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/)
+      if (fenceMatch) {
+        const ch = fenceMatch[1][0]
+        if (!inFence) {
+          inFence = true
+          fenceChar = ch
+        } else if (ch === fenceChar && trimmed.slice(fenceMatch[1].length).trim() === "") {
+          inFence = false
+          fenceChar = ""
+        }
+        out.push(line)
+        continue
+      }
+      if (!inFence) {
+        const calloutHead = line.match(
+          /^(\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][+-]?)[ \t]*\r?$/,
+        )
+        if (calloutHead && i + 1 < lines.length) {
+          const nextTitle = lines[i + 1].match(/^\s*>\s*\*\*(.+?)\*\*[ \t]*\r?$/)
+          if (nextTitle && !nextTitle[1].includes("**")) {
+            out.push(`${calloutHead[1]} ${nextTitle[1]}`)
+            i += 1
+            if (i + 1 < lines.length && /^\s*>[ \t]*\r?$/.test(lines[i + 1])) {
+              i += 1
+            }
+            continue
+          }
+        }
+      }
+      out.push(line)
+    }
+    return out.join("\n")
   },
   markdownPlugins(ctx) {
     return [
       () => {
         return (tree: Root, file) => {
+          const rawStem = file.stem ?? ""
           if (file.data.slug === ("README" as FullSlug)) {
             file.data.slug = "index" as FullSlug
             const idx = ctx.allSlugs.indexOf("README" as FullSlug)
@@ -37,13 +78,35 @@ const DocsAdapter: QuartzTransformerPlugin = () => ({
             file.data.aliases = aliases
           }
 
-          const firstNode = tree.children[0]
+          // Переписываем ссылки на корневой README.md -> index.md только в AST-узлах link (не затрагивая блоки кода)
+          if (!file.data.slug?.includes("/")) {
+            const rewriteLinks = (node: unknown) => {
+              if (!node || typeof node !== "object") return
+              const rec = node as { type?: string; url?: string; children?: unknown[] }
+              if (rec.type === "link" && typeof rec.url === "string") {
+                const m = rec.url.match(/^(?:\.\/)?README(?:\.md)?(#.*)?$/)
+                if (m) {
+                  rec.url = `index.md${m[1] ?? ""}`
+                }
+              }
+              if (Array.isArray(rec.children)) {
+                for (const child of rec.children) rewriteLinks(child)
+              }
+            }
+            rewriteLinks(tree)
+          }
+
+          const h1Idx = tree.children.findIndex((n) => n.type !== "yaml" && n.type !== "toml")
+          const firstNode = h1Idx !== -1 ? tree.children[h1Idx] : undefined
           if (firstNode && firstNode.type === "heading" && firstNode.depth === 1) {
             const extractedTitle = toString(firstNode).trim()
             if (extractedTitle.length > 0 && file.data.frontmatter) {
-              file.data.frontmatter.title = extractedTitle
+              const curTitle = file.data.frontmatter.title
+              if (!curTitle || curTitle === rawStem || curTitle === "README") {
+                file.data.frontmatter.title = extractedTitle
+              }
             }
-            tree.children.shift()
+            tree.children.splice(h1Idx, 1)
           }
         }
       },

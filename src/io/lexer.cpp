@@ -30,12 +30,24 @@ std::string to_string(TokenType type) {
 Lexer::Lexer(std::string_view source, size_t global_line_number)
     : source_(source), line_(global_line_number) {}
 
-bool Lexer::is_end() const noexcept {
+bool Lexer::is_buffer_end() const noexcept {
     return position_ >= source_.length();
 }
 
+bool Lexer::is_end() const noexcept {
+    if (peeked_token_.has_value()) {
+        return peeked_token_->is(TokenType::EndOfExpression);
+    }
+    size_t pos = position_;
+    while (pos < source_.length() &&
+           std::isspace(static_cast<unsigned char>(source_[pos]))) {
+        ++pos;
+    }
+    return pos >= source_.length();
+}
+
 char Lexer::current_char() const noexcept {
-    if (is_end()) return '\0';
+    if (is_buffer_end()) return '\0';
     return source_[position_];
 }
 
@@ -45,7 +57,7 @@ char Lexer::peek_char(size_t offset) const noexcept {
 }
 
 void Lexer::advance() noexcept {
-    if (!is_end()) {
+    if (!is_buffer_end()) {
         position_++;
         column_++;
     }
@@ -110,7 +122,7 @@ Token Lexer::get_next_token() {
 
     skip_whitespace();
 
-    if (is_end()) {
+    if (is_buffer_end()) {
         return Token{TokenType::EndOfExpression, "", line_, column_};
     }
 

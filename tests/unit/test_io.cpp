@@ -5,6 +5,7 @@
 
 #include "io/lexer.h"
 #include "io/qgraf_parser.h"
+#include "io/serializer.h"
 #include "io/theory_parser.h"
 
 namespace {
@@ -254,6 +255,68 @@ TEST(IoItem2_3, QgrafParserRejectsTruncatedOutputWithoutEpilogueAndUnknownSuffix
         "*--#] d1:\n"
         "# QGRAF_END\n";
     EXPECT_THROW(static_cast<void>(QgrafParser(unknown_suffix).parse()), std::runtime_error);
+}
+
+// ============================================================================
+// Пункт 2.4: Реализация боевого сериализатора dg::io::Serializer (все 9 классов AST)
+// ============================================================================
+
+TEST(IoItem2_4, SerializerFormatsAllNineAstComponentsFaithfully) {
+    using namespace dg::core;
+    using dg::io::SerializeOptions;
+    using dg::io::Serializer;
+
+    // 1. NumericConstant
+    EXPECT_EQ(Serializer::to_string(NumericConstant(1, 1)), "1");
+    EXPECT_EQ(Serializer::to_string(NumericConstant(-1, 1)), "-1");
+    EXPECT_EQ(Serializer::to_string(NumericConstant(-1, 48)), "-1/48");
+
+    // 2. Constant (включая e^0 в пропагаторах)
+    EXPECT_EQ(Serializer::to_string(Constant('i', 1)), "i");
+    EXPECT_EQ(Serializer::to_string(Constant('e', 0)), "e^0");
+    EXPECT_EQ(Serializer::to_string(Constant('e', 4)), "e^4");
+
+    // 3. ReservedConstant
+    EXPECT_EQ(Serializer::to_string(ReservedConstant('K', 1, 0, 1)), "K1");
+    EXPECT_EQ(Serializer::to_string(ReservedConstant('K', 2, 6, 1)), "K2{6}");
+    EXPECT_EQ(Serializer::to_string(ReservedConstant('K', 2, 1, -1)), "K2^-1{1}");
+
+    // 4. ComplexConstant
+    const Expression cx_expr = dg::io::ExpressionParser("<K1+I{1^2}>/<K2{6}-K1>", 1).parse_expression();
+    EXPECT_EQ(Serializer::to_string(cx_expr), "<K1+I{1^2}>/<K2{6}-K1>");
+
+    // 5. Generator
+    const Expression gen_expr = dg::io::ExpressionParser("T^1_2^3*f^4^5^6*y#_1_2_3", 1).parse_expression();
+    EXPECT_EQ(Serializer::to_string(gen_expr), "T^1_2^3*f^4^5^6*y#_1_2_3");
+
+    // 6. Momentum & 7. DeltaFunction (однозначные {12} и многозначные {1,10})
+    const Expression kin_expr = dg::io::ExpressionParser("I{1^-2}*d_{1}{12}*d_{-3}{1,10}", 1).parse_expression();
+    EXPECT_EQ(Serializer::to_string(kin_expr), "I{1^-2}*d_{1}{12}*d_{-3}{1,10}");
+
+    // 8. Field: без [qgraf_id] по умолчанию и с [qgraf_id] в режиме отладки; сохранение нижнего _ и |#
+    Field ghost_src("jc", 0, {'#', '|'}, 3, 9, -11, 4, true);
+    EXPECT_EQ(Serializer::to_string(ghost_src), "jc|#_3^9{-11}");
+    EXPECT_EQ(Serializer::to_string(ghost_src, SerializeOptions{true}), "[4]jc|#_3^9{-11}");
+
+    Field lower_quark("F", 0, {}, 1, 9, 1, -3, false);
+    EXPECT_EQ(Serializer::to_string(lower_quark), "F_1_9{1}");
+    EXPECT_EQ(Serializer::to_string(lower_quark, SerializeOptions{true}), "[-3]F_1_9{1}");
+
+    // Краевой случай: поле без точки (point == 0), но с нижним калибровочным индексом -> F_0_3
+    Field no_point_lower("F", 0, {}, 0, 3, 1, std::nullopt, false);
+    EXPECT_EQ(Serializer::to_string(no_point_lower), "F_0_3{1}");
+    EXPECT_TRUE(no_point_lower.is_structurally_equal(
+        *dg::io::ExpressionParser(Serializer::to_string(no_point_lower), 1).parse_expression().get_components()[0]
+    ));
+
+    // 9. Operator: единая пара фигурных скобок {_1^2} при двух спинорных индексах
+    Operator bispinor("D", {}, 1, 1, 2, std::make_unique<Field>("J", 0, std::vector<char>{}, 1, 8, 77));
+    EXPECT_EQ(Serializer::to_string(bispinor), "D_1{_1^2}(J_1^8{77})");
+
+    // Пустой аргумент Operator безопасно бросает std::logic_error вместо UB
+    auto extracted = bispinor.extract_argument();
+    ASSERT_NE(extracted, nullptr);
+    EXPECT_THROW(static_cast<void>(Serializer::to_string(bispinor)), std::logic_error);
 }
 
 } // namespace

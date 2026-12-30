@@ -5,6 +5,7 @@ set(DG_SOURCES
     io/lexer.cpp
     io/theory_parser.cpp
     io/qgraf_parser.cpp
+    io/serializer.cpp
     adapter/qgraf_runner.cpp
     processor/manipulator.cpp
 )

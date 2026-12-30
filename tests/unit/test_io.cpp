@@ -231,23 +231,38 @@ TEST(IoItem2_2, ExpressionParserSupportsNumberedFieldsAndRejectsSeparatedOrZeroS
 }
 
 TEST(IoItem2_2, TheoryParserTracksExplicitOrderPresence) {
+    using dg::io::Serializer;
     using dg::io::TheoryParser;
 
     const std::string with_order_zero =
-        "Type:\nF#_1^1{-1}*F_1_1{1}\nLoops:\n1\nOrder:\n0\n"
+        "Type:\nF#_1^1{-1}*F_1_1{1}\nOption:\nLoops:\n1\nOrder:\n0\n"
         "Propagators:\nF#_1^1{1}*F_2^1{1}\n-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
         "Vertexes:\n1/6*i*e^0*y^1^2^3*F_1_1{6}*F_1_2{-3}*F_1_3{-2}\n";
     const dg::core::Theory parsed_zero = TheoryParser(with_order_zero).parse();
     EXPECT_EQ(parsed_zero.order, 0);
     EXPECT_TRUE(parsed_zero.has_order);
 
+    const std::string serialized_zero = Serializer::to_string(parsed_zero);
+    EXPECT_EQ(serialized_zero, with_order_zero);
+    EXPECT_NE(serialized_zero.find("Order:\n0\n"), std::string::npos);
+    const dg::core::Theory reparsed_zero = TheoryParser(serialized_zero).parse();
+    EXPECT_EQ(reparsed_zero.order, 0);
+    EXPECT_TRUE(reparsed_zero.has_order);
+
     const std::string without_order =
-        "Type:\nF#_1^1{-1}*F_1_1{1}\nLoops:\n1\n"
+        "Type:\nF#_1^1{-1}*F_1_1{1}\nOption:\nLoops:\n1\n"
         "Propagators:\nF#_1^1{1}*F_2^1{1}\n-1/4*i*e^0*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
         "Vertexes:\n1/6*i*e^0*y^1^2^3*F_1_1{6}*F_1_2{-3}*F_1_3{-2}\n";
     const dg::core::Theory parsed_omitted = TheoryParser(without_order).parse();
     EXPECT_EQ(parsed_omitted.order, 0);
     EXPECT_FALSE(parsed_omitted.has_order);
+
+    const std::string serialized_omitted = Serializer::to_string(parsed_omitted);
+    EXPECT_EQ(serialized_omitted, without_order);
+    EXPECT_EQ(serialized_omitted.find("Order:"), std::string::npos);
+    const dg::core::Theory reparsed_omitted = TheoryParser(serialized_omitted).parse();
+    EXPECT_EQ(reparsed_omitted.order, 0);
+    EXPECT_FALSE(reparsed_omitted.has_order);
 }
 
 // ============================================================================

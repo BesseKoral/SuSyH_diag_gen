@@ -263,9 +263,11 @@ std::string Serializer::to_string(const core::Theory& theory, SerializeOptions o
     out += std::to_string(theory.loops);
     out += '\n';
 
-    out += "Order:\n";
-    out += std::to_string(theory.order);
-    out += '\n';
+    if (theory.has_order || theory.order > 0) {
+        out += "Order:\n";
+        out += std::to_string(theory.order);
+        out += '\n';
+    }
 
     out += "Propagators:\n";
     for (const auto& prop : theory.propagators) {

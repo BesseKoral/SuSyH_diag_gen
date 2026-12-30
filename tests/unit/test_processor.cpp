@@ -150,10 +150,19 @@ TEST(ProcessorItem4_1, ExplicitOrderZeroFiltersOutHigherCouplingBranchesWhileOmi
     }
 
     // 2. Отсутствие секции Order: (has_order == false, order == 0) -> фильтр отключен, выживают обе (d1 и d2)
+    //    в том числе после полного Round-Trip Serializer::to_string -> TheoryParser!
     const dg::core::Theory omitted_order = dg::io::TheoryParser(base_body).parse();
     ASSERT_FALSE(omitted_order.has_order);
     const auto res_all = manipulator.process(omitted_order, qgraf_diags);
     EXPECT_EQ(res_all.size(), 2U);
+
+    const std::string round_tripped_omitted_str = dg::io::Serializer::to_string(omitted_order);
+    EXPECT_EQ(round_tripped_omitted_str.find("Order:"), std::string::npos);
+    const dg::core::Theory round_tripped_omitted = dg::io::TheoryParser(round_tripped_omitted_str).parse();
+    ASSERT_FALSE(round_tripped_omitted.has_order);
+    EXPECT_EQ(round_tripped_omitted.order, 0);
+    const auto res_round_tripped = manipulator.process(round_tripped_omitted, qgraf_diags);
+    EXPECT_EQ(res_round_tripped.size(), 2U);
 
     // 3. Явный Order: 2 -> выживает только калибровочная d2
     const dg::core::Theory explicit_two = dg::io::TheoryParser(

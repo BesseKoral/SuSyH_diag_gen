@@ -5,6 +5,8 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -264,6 +266,123 @@ TEST(AdapterItem3_3, PreFlightValidationRejectsInvalidValenceMixingParityAndKine
         "Vertexes:\n1/4*i*e*f^1^2^3*C|_1^1{6}*V_1^2{-3}*C#_1^3{-2}\n"
     ).parse();
     EXPECT_THROW(static_cast<void>(runner.generate_diagrams(mixed_parity_prop)), std::invalid_argument);
+}
+
+// ============================================================================
+// Пункт 3.4: Потокобезопасный запуск без смены cwd, перехват exit-0 ошибок QGRAF
+//            и фильтрация дефектных версий
+// ============================================================================
+
+TEST(AdapterItem3_4, TrapsFortranStopExitZeroErrorAndNeverReadsStaleOutputTxt) {
+    ScopedTempDir tmp("dg_adapter_3_4_exit0");
+
+    // Сценарий B-27 + B-30: в рабочей папке УЖЕ лежит старый валидный output.txt от прошлого запуска,
+    // а QGRAF печатает "error: ..." в stdout и завершается с кодом 0 (Fortran stop), не меняя output.txt!
+    const auto ws_dir = tmp.path() / "ws";
+    std::filesystem::create_directories(ws_dir);
+    {
+        std::ofstream stale(ws_dir / "output.txt");
+        stale << "*--#[ d1:\n1\n*vx(V(-1),V(1),V(1))\n*--#] d1:\n# QGRAF_END\n";
+    }
+
+    const auto mock_failing_exit0 = write_executable_script(
+        tmp.path(),
+        "qgraf_fail_exit0.sh",
+        "if [ -f output.txt ]; then\n"
+        "  echo '   error: output-file already exists'\n"
+        "  exit 0\n"
+        "fi\n"
+        "echo '   error: simulated fatal model error'\n"
+        "exit 0"
+    );
+
+    dg::adapter::QgrafConfig cfg;
+    cfg.executable_path = mock_failing_exit0;
+    cfg.workspace_dir = ws_dir;
+    cfg.cleanup_after_run = false;
+
+    dg::adapter::QgrafRunner runner(cfg);
+    const auto theory = dg::io::TheoryParser(
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "F#_1^1{1}*F_2^1{1}\n-1/4*i*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
+    ).parse();
+
+    try {
+        static_cast<void>(runner.generate_diagrams(theory));
+        FAIL() << "Ожидалось исключение при ошибке QGRAF с exit code 0";
+    } catch (const std::runtime_error& err) {
+        const std::string msg = err.what();
+        // Старый output.txt был удален ДО старта, а перехваченный stdout с ошибкой попал в исключение!
+        EXPECT_NE(msg.find("simulated fatal model error"), std::string::npos) << msg;
+    }
+}
+
+TEST(AdapterItem3_4, PreservesParentCwdAcrossParallelThreadsAndSpacesCyrillicPaths) {
+    ScopedTempDir tmp("dg_adapter_3_4_ параллельный тест (1)");
+    const auto original_cwd = std::filesystem::current_path();
+
+    // Мок проверяет, что ему передан аргумент "qgraf.dat" (QGRAF 4.0 Rule 5), и пишет уникальный output.txt
+    const auto mock_qgraf = write_executable_script(
+        tmp.path(),
+        "mock qgraf (bin).sh",
+        "if [ \"$1\" != \"qgraf.dat\" ]; then\n"
+        "  echo 'missing qgraf.dat argument'\n"
+        "  exit 2\n"
+        "fi\n"
+        "echo 'qgraf-3.6.10'\n"
+        "printf '*--#[ d1:\\n1/2\\n*vx(F_c(-1),V(1),F(2))\\n*--#] d1:\\n# QGRAF_END\\n' > output.txt"
+    );
+
+    dg::adapter::QgrafConfig cfg;
+    cfg.executable_path = mock_qgraf;
+    cfg.workspace_dir = tmp.path() / "рабочая папка (песочница)";
+    cfg.cleanup_after_run = true;
+
+    const dg::adapter::QgrafRunner runner(cfg);
+    const auto theory = dg::io::TheoryParser(
+        "Type:\nF#_1^1{-1}*F_1^1{1}\nLoops:\n1\n"
+        "Propagators:\nV_1^1{1}*V_2^1{1}\n2*i*I{1^-2}*d_{1}{12}\n"
+        "F#_1^1{1}*F_2^1{1}\n-1/4*i*I{1^-2}*D_1(D#_2(d_{1}{12}))\n"
+        "Vertexes:\n1/2*i*e*T^1_2^3*F#_1^2{6}*V_1^1{-3}*F_1_3{-2}\n"
+    ).parse();
+
+    std::atomic<int> successes{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&]() {
+            for (int iter = 0; iter < 3; ++iter) {
+                if (std::filesystem::current_path() != original_cwd) {
+                    return;
+                }
+                const std::string out = runner.generate_diagrams(theory);
+                if (out.find("# QGRAF_END") != std::string::npos) {
+                    successes.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    EXPECT_EQ(successes.load(), 12);
+    EXPECT_EQ(std::filesystem::current_path(), original_cwd);
+}
+
+TEST(AdapterItem3_4, VersionCheckRejectsDefectiveQgrafReleasesAndAcceptsStable) {
+    using dg::adapter::QgrafConfig;
+
+    EXPECT_NO_THROW(QgrafConfig::check_version_supported("qgraf-3.6.10"));
+    EXPECT_NO_THROW(QgrafConfig::check_version_supported("qgraf-3.6.11"));
+    EXPECT_NO_THROW(QgrafConfig::check_version_supported("qgraf-4.0.6"));
+
+    EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-3.6.3"), std::runtime_error);
+    EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-3.6.0"), std::runtime_error);
+    EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-4.0.3"), std::runtime_error);
+    EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-4.0.4"), std::runtime_error);
+    EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-3.1.2"), std::runtime_error);
 }
 
 } // namespace

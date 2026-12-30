@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "adapter/qgraf_runner.h"
+#include "io/qgraf_parser.h"
 #include "io/theory_parser.h"
 #include "support/sqcd_reference_loader.h"
 
@@ -383,6 +384,123 @@ TEST(AdapterItem3_4, VersionCheckRejectsDefectiveQgrafReleasesAndAcceptsStable) 
     EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-4.0.3"), std::runtime_error);
     EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-4.0.4"), std::runtime_error);
     EXPECT_THROW(QgrafConfig::check_version_supported("qgraf-3.1.2"), std::runtime_error);
+}
+
+// ============================================================================
+// Пункт 3.5: Живая интеграционная кросс-проверка с реальным QGRAF (или GTEST_SKIP)
+// ============================================================================
+
+std::optional<std::filesystem::path> find_live_qgraf_for_tests() {
+    // Если пользователь явно задал DG_QGRAF_EXECUTABLE (например, /nonexistent для проверки CI без QGRAF),
+    // уважаем этот выбор без локальных фолбэков.
+    if (const char* env_exe = std::getenv("DG_QGRAF_EXECUTABLE"); env_exe != nullptr && *env_exe != '\0') {
+        return dg::adapter::QgrafConfig::find_qgraf_executable(std::filesystem::path(env_exe));
+    }
+    if (auto found = dg::adapter::QgrafConfig::find_qgraf_executable(); found.has_value()) {
+        return found;
+    }
+#ifdef DG_DEFAULT_QGRAF_EXECUTABLE
+    if (std::string_view(DG_DEFAULT_QGRAF_EXECUTABLE).size() > 0U) {
+        if (auto found = dg::adapter::QgrafConfig::find_qgraf_executable(DG_DEFAULT_QGRAF_EXECUTABLE);
+            found.has_value()) {
+            return found;
+        }
+    }
+#endif
+    const std::filesystem::path local_dev_qgraf("/home/korkal/programming/Science/qgraf-3.6.10/a.out");
+    return dg::adapter::QgrafConfig::find_qgraf_executable(local_dev_qgraf);
+}
+
+TEST(AdapterItem3_5, LiveQgrafGenerates31SqcdTopologiesWithExactUnflippedExternalRays) {
+    const auto qgraf_exe = find_live_qgraf_for_tests();
+    if (!qgraf_exe.has_value()) {
+        GTEST_SKIP() << "Локальный бинарник QGRAF не найден — живой тест QGRAF пропущен.";
+    }
+
+    ScopedTempDir tmp("dg_adapter_3_5_live");
+    dg::adapter::QgrafConfig cfg;
+    cfg.executable_path = *qgraf_exe;
+    cfg.workspace_dir = tmp.path() / "ws";
+    cfg.cleanup_after_run = true;
+
+    const dg::adapter::QgrafRunner runner(cfg);
+
+    // 1. Запрос версии реального бинарника QGRAF проходит валидацию
+    const std::string ver_out = runner.query_version();
+    EXPECT_FALSE(ver_out.empty());
+
+    // 2. Генерация 2-петлевой SQCD
+    const auto ref = dg::test_support::load_sqcd_2loop_reference();
+    const dg::core::Theory sqcd_theory = dg::io::TheoryParser(ref.theory_input).parse();
+    const std::string live_raw = runner.generate_diagrams(sqcd_theory);
+    const auto live_diags = dg::io::QgrafParser(live_raw).parse();
+
+    const std::string fixture_raw = dg::test_support::read_file_utf8(
+        dg::test_support::test_data_dir() / "debug_qgraf_files" / "output.txt"
+    );
+    const auto fixture_diags = dg::io::QgrafParser(fixture_raw).parse();
+
+    ASSERT_EQ(live_diags.size(), 31U);
+    ASSERT_EQ(fixture_diags.size(), 31U);
+
+    for (size_t i = 0; i < live_diags.size(); ++i) {
+        EXPECT_EQ(live_diags[i].name, fixture_diags[i].name);
+        // Встроенный dg_style.sty печатает чистый положительный |S_qgraf| без <minus>
+        EXPECT_TRUE(live_diags[i].symmetry_factor.is_structurally_equal(
+            fixture_diags[i].symmetry_factor.abs()
+        )) << "Расхождение |S_qgraf| в диаграмме " << live_diags[i].name;
+
+        // Проверяем внешние лучи: строго -1 -> F# и -3 -> F без дуальной инверсии!
+        int seen_minus1 = 0;
+        int seen_minus3 = 0;
+        for (const auto& vx : live_diags[i].vertices) {
+            for (const auto& comp : vx.get_components()) {
+                const auto* f = static_cast<const dg::core::Field*>(comp.get());
+                ASSERT_TRUE(f->get_qgraf_id().has_value());
+                const int id = *f->get_qgraf_id();
+                if (id == -1) {
+                    ++seen_minus1;
+                    EXPECT_EQ(f->get_letter(), "F");
+                    EXPECT_EQ((f->get_conjugations()), (std::vector<char>{'#'}));
+                } else if (id == -3) {
+                    ++seen_minus3;
+                    EXPECT_EQ(f->get_letter(), "F");
+                    EXPECT_TRUE(f->get_conjugations().empty());
+                } else {
+                    EXPECT_GT(id, 0) << "Неожиданный внешний индекс QGRAF " << id;
+                }
+            }
+        }
+        EXPECT_EQ(seen_minus1, 1) << live_diags[i].name;
+        EXPECT_EQ(seen_minus3, 1) << live_diags[i].name;
+    }
+
+    // 3. Живая проверка внешних духовых хвостов Type: C#_1^1{-1}*C|_1^1{1} на 1 петле
+    dg::core::Theory ghost_ext_theory = sqcd_theory;
+    ghost_ext_theory.loops = 1;
+    ghost_ext_theory.type = dg::io::ExpressionParser("C#_1^1{-1}*C|_1^1{1}", 1).parse_expression();
+    const auto ghost_diags = dg::io::QgrafParser(runner.generate_diagrams(ghost_ext_theory)).parse();
+    ASSERT_FALSE(ghost_diags.empty());
+    for (const auto& d : ghost_diags) {
+        int seen_c_hash = 0;
+        int seen_c_bar = 0;
+        for (const auto& vx : d.vertices) {
+            for (const auto& comp : vx.get_components()) {
+                const auto* f = static_cast<const dg::core::Field*>(comp.get());
+                if (f->get_qgraf_id() == -1) {
+                    ++seen_c_hash;
+                    EXPECT_EQ(f->get_letter(), "C");
+                    EXPECT_EQ((f->get_conjugations()), (std::vector<char>{'#'}));
+                } else if (f->get_qgraf_id() == -3) {
+                    ++seen_c_bar;
+                    EXPECT_EQ(f->get_letter(), "C");
+                    EXPECT_EQ((f->get_conjugations()), (std::vector<char>{'|'}));
+                }
+            }
+        }
+        EXPECT_EQ(seen_c_hash, 1);
+        EXPECT_EQ(seen_c_bar, 1);
+    }
 }
 
 } // namespace

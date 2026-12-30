@@ -86,7 +86,8 @@ public:
                    int point = 0, // Принимаем int для защиты от неявного каста
                    int gauge_index = 0, 
                    int momentum_val = 0,
-                   std::optional<int> qgraf_id = std::nullopt);
+                   std::optional<int> qgraf_id = std::nullopt,
+                   bool is_gauge_up = true);
 
     [[nodiscard]] ComponentType get_type() const noexcept override;
     [[nodiscard]] std::unique_ptr<Component> clone() const override;
@@ -115,8 +116,12 @@ public:
     [[nodiscard]] int get_number() const noexcept { return number_; }
     [[nodiscard]] unsigned int get_point() const noexcept { return point_; }
     [[nodiscard]] unsigned int get_gauge_index() const noexcept { return gauge_index_; }
+    [[nodiscard]] bool is_gauge_up() const noexcept { return is_gauge_up_; }
     void set_point(unsigned int p) noexcept { point_ = p; }
-    void set_gauge_index(unsigned int gi) noexcept { gauge_index_ = gi; }
+    void set_gauge_index(unsigned int gi, bool is_up = true) noexcept {
+        gauge_index_ = gi;
+        is_gauge_up_ = (gi == 0U) ? true : is_up;
+    }
     [[nodiscard]] bool is_topologically_equal(const Component& other) const override;
     void shift_indices(int point_shift, int gauge_shift) noexcept override;
     [[nodiscard]] int get_max_gauge_index() const noexcept override;    
@@ -130,6 +135,7 @@ private:
     
     unsigned int point_;
     unsigned int gauge_index_;
+    bool is_gauge_up_{true};
     
     int momentum_val_;
     std::vector<int> momentum_factors_;

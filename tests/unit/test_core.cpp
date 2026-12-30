@@ -6,6 +6,7 @@
 
 #include "core/dictionaries.h"
 #include "core/entities.h"
+#include "io/theory_parser.h"
 
 namespace {
 
@@ -113,6 +114,51 @@ TEST(CoreItem1_1, TheoryHoldsRawFilterLines) {
     ASSERT_TRUE(theory.raw_filter_s.has_value());
     ASSERT_EQ(theory.raw_filter_s->size(), 1U);
     EXPECT_EQ(theory.raw_filter_s->front(), "F#_1^1{6}*V_6^1{-5}3");
+}
+
+// ============================================================================
+// Пункт 1.2: Сохранение вариантности калибровочного индекса (^ vs _) в Field
+// ============================================================================
+
+TEST(CoreItem1_2, FieldPreservesUpperAndLowerGaugeIndexVariance) {
+    using dg::core::Field;
+
+    Field upper("F", 0, {}, 1, 3, -2, std::nullopt, true);
+    Field lower("F", 0, {}, 1, 3, -2, std::nullopt, false);
+
+    EXPECT_TRUE(upper.is_gauge_up());
+    EXPECT_FALSE(lower.is_gauge_up());
+    EXPECT_FALSE(upper.is_structurally_equal(lower));
+    // Для топологии QGRAF положение калибровочного индекса не играет роли
+    EXPECT_TRUE(upper.is_topologically_equal(lower));
+
+    // Сеттер корректно переключает вариантность и нормализует нулевой индекс к true
+    lower.set_gauge_index(3U, true);
+    EXPECT_TRUE(upper.is_structurally_equal(lower));
+
+    Field no_gauge_a("V", 0, {}, 1, 0, 0, std::nullopt, true);
+    Field no_gauge_b("V", 0, {}, 1, 0, 0, std::nullopt, false);
+    EXPECT_TRUE(no_gauge_b.is_gauge_up());
+    EXPECT_TRUE(no_gauge_a.is_structurally_equal(no_gauge_b));
+}
+
+TEST(CoreItem1_2, ExpressionParserPreservesLowerQuarkGaugeIndexFromSqcdVertex) {
+    dg::io::ExpressionParser parser("F#_1^2{6}*V_1^1{-3}*F_1_3{-2}", 1);
+    const dg::core::Expression expr = parser.parse_expression();
+    ASSERT_EQ(expr.get_components().size(), 3U);
+
+    const auto* f_conj = static_cast<const dg::core::Field*>(expr.get_components()[0].get());
+    const auto* gluon = static_cast<const dg::core::Field*>(expr.get_components()[1].get());
+    const auto* f_plain = static_cast<const dg::core::Field*>(expr.get_components()[2].get());
+
+    EXPECT_EQ(f_conj->get_gauge_index(), 2U);
+    EXPECT_TRUE(f_conj->is_gauge_up());
+
+    EXPECT_EQ(gluon->get_gauge_index(), 1U);
+    EXPECT_TRUE(gluon->is_gauge_up());
+
+    EXPECT_EQ(f_plain->get_gauge_index(), 3U);
+    EXPECT_FALSE(f_plain->is_gauge_up());
 }
 
 } // namespace

@@ -241,7 +241,8 @@ std::vector<Field*> Expression::get_all_fields_mut() noexcept {
 // ============================================================================
 
 Field::Field(std::string letter, int number, std::vector<char> conjugations, 
-             int point, int gauge_index, int momentum_val, std::optional<int> qgraf_id)
+             int point, int gauge_index, int momentum_val, std::optional<int> qgraf_id,
+             bool is_gauge_up)
     : letter_(std::move(letter)), 
       number_(number), 
       conjugations_(std::move(conjugations)),
@@ -256,6 +257,7 @@ Field::Field(std::string letter, int number, std::vector<char> conjugations,
     }
     point_ = static_cast<unsigned int>(point);
     gauge_index_ = static_cast<unsigned int>(gauge_index);
+    is_gauge_up_ = (gauge_index_ == 0U) ? true : is_gauge_up;
 
     is_grassmann_odd_ = dict::ParticleTraits::is_grassmann_odd(letter_);
     is_source_ = dict::ParticleTraits::is_source(letter_);
@@ -352,12 +354,13 @@ bool Field::is_structurally_equal(const Component& other) const {
     if (other.get_type() != ComponentType::Field) return false;
     const auto& o = static_cast<const Field&>(other);
     
-    // Сравниваем обновленные поля
+    // Сравниваем обновленные поля (включая положение калибровочного индекса ^ vs _)
     return letter_ == o.letter_ && 
            number_ == o.number_ &&
            conjugations_ == o.conjugations_ && 
            point_ == o.point_ &&
            gauge_index_ == o.gauge_index_ && 
+           is_gauge_up_ == o.is_gauge_up_ &&
            momentum_val_ == o.momentum_val_ && 
            is_source_ == o.is_source_ && 
            qgraf_id_ == o.qgraf_id_ &&

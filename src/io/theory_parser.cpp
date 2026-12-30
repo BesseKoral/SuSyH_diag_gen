@@ -155,10 +155,15 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
         point = std::stoi(std::string(expect(TokenType::Number).value));
     }
     
-    // 3. Калибровочный индекс (может быть ^ или вторым _)
+    // 3. Калибровочный индекс (может быть верхним ^ или нижним вторым _)
     int gauge_idx = 0;
-    if (match(TokenType::Caret) || match(TokenType::Underscore)) {
+    bool is_gauge_up = true;
+    if (match(TokenType::Caret)) {
         gauge_idx = std::stoi(std::string(expect(TokenType::Number).value));
+        is_gauge_up = true;
+    } else if (match(TokenType::Underscore)) {
+        gauge_idx = std::stoi(std::string(expect(TokenType::Number).value));
+        is_gauge_up = false;
     }
     
     // 4. Импульс
@@ -168,7 +173,9 @@ std::unique_ptr<dg::core::Field> ExpressionParser::parse_field(const Token& id_t
     }
     
     // Номер (number) нам больше не нужен, передаем 0
-    return std::make_unique<dg::core::Field>(letter, 0, conjs, point, gauge_idx, momentum);
+    return std::make_unique<dg::core::Field>(
+        letter, 0, conjs, point, gauge_idx, momentum, std::nullopt, is_gauge_up
+    );
 }
 
 std::unique_ptr<dg::core::Operator> ExpressionParser::parse_operator(const Token& id_token) {

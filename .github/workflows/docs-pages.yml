@@ -24,19 +24,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout SuSyH_diag_gen repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Checkout Quartz 4 engine
-        uses: actions/checkout@v4
+      - name: Checkout Quartz 4 engine (v4.5.2)
+        uses: actions/checkout@v7
         with:
           repository: jackyzha0/quartz
-          ref: v4
+          ref: d25a6eabf96751ffca56f8a8139272def7a65041
           path: build/quartz-engine
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -56,10 +56,10 @@ jobs:
         run: npx quartz build -d "${GITHUB_WORKSPACE}/docs" -o "${GITHUB_WORKSPACE}/build/quartz-public"
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: build/quartz-public
 
@@ -72,4 +72,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

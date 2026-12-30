@@ -18,6 +18,7 @@ add_executable(dg_tests
     test_environment_baseline.cpp
     unit/test_core.cpp
     unit/test_io.cpp
+    unit/test_adapter.cpp
 )
 
 target_include_directories(dg_tests PRIVATE

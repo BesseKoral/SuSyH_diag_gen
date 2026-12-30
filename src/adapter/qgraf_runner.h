@@ -52,12 +52,7 @@ private:
 
     // --- Вспомогательные методы для трансляции AST -> Qgraf ---
     [[nodiscard]] std::string get_qgraf_field_name(const core::Field& field) const;
-    
-    // Умное разрешение имени для in/out линий (учитывает F#*F# vs F#*F)
-    [[nodiscard]] std::string resolve_external_field_name(const core::Theory& theory, const core::Field& field) const;
-    
-    [[nodiscard]] std::vector<std::string> get_incoming_fields(const core::Theory& theory) const;
-    [[nodiscard]] std::vector<std::string> get_outgoing_fields(const core::Theory& theory) const;
+    [[nodiscard]] std::vector<std::string> build_external_in_entries(const core::Theory& theory) const;
 
     // --- Выполнение процесса ---
     void execute_qgraf() const;

@@ -70,20 +70,14 @@ void QgrafRunner::write_qgraf_dat(const core::Theory& theory) const {
     out << "style = 'form.sty' ;\n";
     out << "model = 'model.mod' ;\n";
 
-    auto in_fields = get_incoming_fields(theory);
-    auto out_fields = get_outgoing_fields(theory);
+    const auto in_fields = build_external_in_entries(theory);
 
     out << "in = ";
     for (size_t i = 0; i < in_fields.size(); ++i) {
         out << in_fields[i] << (i + 1 == in_fields.size() ? "" : ", ");
     }
     out << " ;\n";
-
-    out << "out = ";
-    for (size_t i = 0; i < out_fields.size(); ++i) {
-        out << out_fields[i] << (i + 1 == out_fields.size() ? "" : ", ");
-    }
-    out << " ;\n";
+    out << "out = ;\n";
 
     out << "loops = " << theory.loops << " ;\n";
     out << "loop_momentum = k ;\n";
@@ -158,79 +152,48 @@ void QgrafRunner::write_model_mod(const core::Theory& theory) const {
 
 std::string QgrafRunner::get_qgraf_field_name(const core::Field& field) const {
     std::string name = field.get_letter();
-    auto conjs = field.get_conjugations();
+    if (field.get_number() != 0) {
+        name += std::to_string(field.get_number());
+    }
 
-    // Сортируем сопряжения, чтобы конфигурации |# и #| всегда 
-    // приводили к одинаковому порядку символов и суффиксов
-    std::sort(conjs.begin(), conjs.end());
-
-    for (char c : conjs) {
-        if (c == '#') {
-            name += "_conj";
-        } else if (c == '|') {
-            name += "_bar";
+    // Сопряжения уже нормализованы в Field к каноническому порядку '|' перед '#'
+    for (char c : field.get_conjugations()) {
+        if (c == '|') {
+            name += "_b";
+        } else if (c == '#') {
+            name += "_c";
         } else {
-            // Фолбэк для гипотетических новых символов сопряжения
-            name += "_c" + std::to_string(static_cast<int>(c)); 
+            throw std::invalid_argument(
+                std::string("QgrafRunner: Unsupported conjugation symbol '") + c + "'"
+            );
         }
     }
     return name;
 }
 
-std::string QgrafRunner::resolve_external_field_name(const core::Theory& theory, const core::Field& field) const {
-    auto bare_fields = theory.type.extract_bare_fields();
-    bool all_identical = true;
+std::vector<std::string> QgrafRunner::build_external_in_entries(const core::Theory& theory) const {
+    const auto bare_fields = theory.type.extract_bare_fields();
+    const auto& comps = bare_fields.get_components();
 
-    // Сравниваем сопряжения нашего поля со всеми полями такой же буквы в блоке Type
-    auto target_conjs = field.get_conjugations();
-    std::sort(target_conjs.begin(), target_conjs.end());
+    if (comps.empty()) {
+        throw std::invalid_argument("QgrafRunner: Section Type: must contain at least one external field");
+    }
 
-    for (const auto& comp : bare_fields.get_components()) {
-        const auto* f = static_cast<const core::Field*>(comp.get());
-        if (f->get_letter() == field.get_letter()) {
-            auto current_conjs = f->get_conjugations();
-            std::sort(current_conjs.begin(), current_conjs.end());
-            
-            if (current_conjs != target_conjs) {
-                all_identical = false;
-                break;
-            }
+    std::vector<std::string> entries;
+    entries.reserve(comps.size());
+
+    for (size_t k = 0; k < comps.size(); ++k) {
+        const auto* f = static_cast<const core::Field*>(comps[k].get());
+        if (f->get_momentum_value() == 0) {
+            throw std::invalid_argument(
+                "QgrafRunner: External field '" + f->get_letter() +
+                "' in Type: must have non-zero physical momentum"
+            );
         }
+        entries.push_back(get_qgraf_field_name(*f) + "[p" + std::to_string(k + 1) + "]");
     }
 
-    // Если все поля этой буквы в Type имеют одинаковые сопряжения (например F# * F#),
-    // сохраняем их. Если есть разница (например F# * F), отбрасываем сопряжения.
-    if (all_identical) {
-        return get_qgraf_field_name(field);
-    } else {
-        return field.get_letter();
-    }
-}
-
-std::vector<std::string> QgrafRunner::get_incoming_fields(const core::Theory& theory) const {
-    std::vector<std::string> result;
-    auto bare_fields = theory.type.extract_bare_fields();
-    
-    for (const auto& comp : bare_fields.get_components()) {
-        const auto* f = static_cast<const core::Field*>(comp.get());
-        if (f->get_momentum_value() < 0) {
-            result.push_back(resolve_external_field_name(theory, *f)); 
-        }
-    }
-    return result;
-}
-
-std::vector<std::string> QgrafRunner::get_outgoing_fields(const core::Theory& theory) const {
-    std::vector<std::string> result;
-    auto bare_fields = theory.type.extract_bare_fields();
-    
-    for (const auto& comp : bare_fields.get_components()) {
-        const auto* f = static_cast<const core::Field*>(comp.get());
-        if (f->get_momentum_value() > 0) {
-            result.push_back(resolve_external_field_name(theory, *f));
-        }
-    }
-    return result;
+    return entries;
 }
 
 void QgrafRunner::print_debug_files() const {
